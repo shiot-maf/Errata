@@ -7,6 +7,7 @@ import {
   signInWithEmail,
   signInWithGoogle,
 } from "@/lib/firebase/auth"
+import { toLoginEmail } from "@/lib/studentEmail"
 import { ErrorNote } from "./ui"
 
 /**
@@ -32,7 +33,7 @@ import { ErrorNote } from "./ui"
  */
 
 export function Landing() {
-  const [email, setEmail] = useState("")
+  const [login, setLogin] = useState("")
   const [password, setPassword] = useState("")
 
   const [busy, setBusy] = useState<null | "email" | "google">(null)
@@ -53,7 +54,8 @@ export function Landing() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (busy) return
-    await run("email", () => signInWithEmail(email, password))
+    // 학생은 자기 주소가 아니라 핸들을 안다. 둘 다 받는다.
+    await run("email", () => signInWithEmail(toLoginEmail(login), password))
   }
 
   return (
@@ -104,13 +106,14 @@ export function Landing() {
             </p>
 
             <form onSubmit={submit} className="mt-6 max-w-md space-y-4">
-              <Field label="이메일">
+              <Field label="아이디 또는 이메일" hint="선생님께 받은 아이디(@ 없이)도 됩니다.">
                 <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  type="text"
+                  value={login}
+                  onChange={(e) => setLogin(e.target.value)}
                   required
-                  autoComplete="email"
+                  autoComplete="username"
+                  autoCapitalize="none"
                   spellCheck={false}
                   className="w-full rounded-xl border border-field bg-transparent px-3 py-2.5 font-mono text-sm"
                 />
