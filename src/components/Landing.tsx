@@ -4,80 +4,56 @@ import { useState, type ReactNode } from "react"
 import { appUrl } from "@/lib/basePath"
 import {
   authErrorMessage,
-  resetPassword,
   signInWithEmail,
   signInWithGoogle,
-  signUpWithEmail,
 } from "@/lib/firebase/auth"
-import { HandleInput, useHandleCheck } from "./HandleField"
 import { ErrorNote } from "./ui"
 
 /**
  * 로그인 전 화면.
  *
- * 구글 계정만 받다가 이메일 가입을 열었다. 구글이 없는 사람도 있고, 무엇보다
- * 이 사이트의 계정이라는 감각이 있어야 나중에 친구·프로필 같은 것이 말이 된다.
- * 구글 쪽을 없애지는 않았다 — 이미 그걸로 쓰던 일기가 있다.
+ * 가입 창구가 없다. 계정은 선생님이 발급한다.
+ *
+ * 한동안은 누구나 가입할 수 있었다. 개인용 앱일 때는 그게 맞았지만, 학원
+ * 숙제 도구가 되면서 모르는 사람이 계정을 만들 이유가 사라졌다. 남는 것은
+ * 비용과 관리할 거리뿐이다.
+ *
+ * 화면에서 양식을 치우는 것만으로는 닫히지 않는다는 점이 중요하다. Firebase의
+ * 가입 엔드포인트는 공개 API이고, 웹 설정값은 어차피 번들에 실려 있다. 실제로
+ * 막는 것은 콘솔의 "사용자 작업 → 가입(create) 사용 안 함"이고, 그걸 켜두면
+ * 클라이언트 가입이 admin-restricted-operation으로 거절된다. 여기 양식을
+ * 없애는 것은 그 거절을 사람에게 보여주지 않으려는 것이다.
+ *
+ * 구글 버튼은 남긴다. 이미 그걸로 쓰던 계정이 있고, 새 계정 생성은 위의 콘솔
+ * 설정이 막는다 — 기존 사용자의 로그인은 그대로 된다.
+ *
+ * 비밀번호 재설정도 뺐다. 학생 계정의 주소는 받지 않는 합성 주소라 메일이
+ * 갈 곳이 없고, 재발급은 선생님이 한다.
  */
 
-type Mode = "signin" | "signup"
-
 export function Landing() {
-  const [mode, setMode] = useState<Mode>("signin")
-  const [name, setName] = useState("")
-  const [handle, setHandle] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
-  const check = useHandleCheck(handle)
 
-  const [busy, setBusy] = useState<null | "email" | "google" | "reset">(null)
+  const [busy, setBusy] = useState<null | "email" | "google">(null)
   const [error, setError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
-
-  const signup = mode === "signup"
 
   /** 성공하면 onAuthStateChanged가 화면을 갈아치우므로 여기서 할 일은 없다 */
-  const run = async (kind: "email" | "google" | "reset", job: () => Promise<unknown>) => {
+  const run = async (kind: "email" | "google", job: () => Promise<unknown>) => {
     setBusy(kind)
     setError(null)
-    setNotice(null)
     try {
       await job()
-      return true
     } catch (e) {
       setError(authErrorMessage(e))
       setBusy(null)
-      return false
     }
   }
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (busy) return
-    await run("email", () =>
-      signup
-        ? signUpWithEmail(name, email, password, check.handle || undefined)
-        : signInWithEmail(email, password),
-    )
-  }
-
-  const forgot = async () => {
-    if (!email.trim()) {
-      setError("비밀번호를 다시 정할 주소를 먼저 적어주세요.")
-      return
-    }
-    const ok = await run("reset", () => resetPassword(email))
-    if (ok) {
-      setBusy(null)
-      setNotice(`${email.trim()}로 비밀번호 재설정 메일을 보냈어요.`)
-    }
-  }
-
-  const switchTo = (next: Mode) => {
-    setMode(next)
-    setError(null)
-    setNotice(null)
-    setPassword("")
+    await run("email", () => signInWithEmail(email, password))
   }
 
   return (
@@ -122,52 +98,12 @@ export function Landing() {
 
           {/* ── 계정 ── */}
           <div className="mt-10 border-t border-rule pt-8">
-            <div
-              role="tablist"
-              aria-label="로그인 또는 회원가입"
-              className="mb-6 flex gap-6 border-b border-rule-2"
-            >
-              <Tab on={!signup} onClick={() => switchTo("signin")}>
-                로그인
-              </Tab>
-              <Tab on={signup} onClick={() => switchTo("signup")}>
-                회원가입
-              </Tab>
-            </div>
+            <h2 className="text-[15px] font-semibold">로그인</h2>
+            <p className="mt-1.5 max-w-prose text-sm text-ink-3">
+              계정은 선생님이 발급합니다. 받으신 아이디와 비밀번호로 들어오세요.
+            </p>
 
-            <form onSubmit={submit} className="max-w-md space-y-4">
-              {signup && (
-                <Field
-                  label="이름"
-                  hint="첨삭과 프로필에 쓰입니다. 나중에 바꿀 수 있어요."
-                >
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    required
-                    autoComplete="name"
-                    maxLength={40}
-                    className="w-full rounded-xl border border-field bg-transparent px-3 py-2.5 text-sm"
-                  />
-                </Field>
-              )}
-
-              {signup && (
-                <Field
-                  label="핸들 (선택)"
-                  hint="친구를 찾고 프로필을 가리키는, 겹치지 않는 이름이에요. 나중에 정해도 됩니다."
-                >
-                  <HandleInput
-                    value={handle}
-                    onChange={setHandle}
-                    state={check.state}
-                    reason={check.reason}
-                    id="signup-handle"
-                  />
-                </Field>
-              )}
-
+            <form onSubmit={submit} className="mt-6 max-w-md space-y-4">
               <Field label="이메일">
                 <input
                   type="email"
@@ -180,52 +116,29 @@ export function Landing() {
                 />
               </Field>
 
-              <Field label="비밀번호" hint={signup ? "6자 이상" : undefined}>
+              <Field label="비밀번호">
                 <input
                   type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
-                  minLength={signup ? 6 : undefined}
-                  autoComplete={signup ? "new-password" : "current-password"}
+                  autoComplete="current-password"
                   className="w-full rounded-xl border border-field bg-transparent px-3 py-2.5 font-mono text-sm"
                 />
               </Field>
 
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-2">
+              <div className="pt-2">
                 <button
                   type="submit"
-                  disabled={
-                    busy !== null ||
-                    (signup && (check.state === "taken" || check.state === "invalid"))
-                  }
+                  disabled={busy !== null}
                   aria-busy={busy === "email"}
                   className="w-full bg-ink px-6 py-4 font-mono text-xs font-semibold tracking-[0.14em] text-sheet uppercase transition-opacity hover:opacity-90 disabled:opacity-50 sm:w-auto"
                 >
-                  {busy === "email"
-                    ? "연결 중"
-                    : signup
-                      ? "가입하고 시작하기"
-                      : "로그인"}
+                  {busy === "email" ? "연결 중" : "로그인"}
                 </button>
-                {!signup && (
-                  <button
-                    type="button"
-                    onClick={() => void forgot()}
-                    disabled={busy !== null}
-                    className="text-xs text-ink-3 underline underline-offset-4 hover:text-ink disabled:opacity-50"
-                  >
-                    비밀번호를 잊었어요
-                  </button>
-                )}
               </div>
             </form>
 
-            {notice && (
-              <p role="status" className="mt-4 max-w-md text-sm text-ink-2">
-                {notice}
-              </p>
-            )}
             {error && (
               <div className="mt-4 max-w-md">
                 <ErrorNote>{error}</ErrorNote>
@@ -239,51 +152,27 @@ export function Landing() {
                 aria-busy={busy === "google"}
                 className="w-full border border-rule px-6 py-3.5 font-mono text-xs font-semibold tracking-[0.14em] uppercase transition-colors hover:bg-paper-2 disabled:opacity-50 sm:w-auto"
               >
-                {busy === "google" ? "연결 중" : "Google로 계속하기"}
+                {busy === "google" ? "연결 중" : "Google 계정으로 로그인"}
               </button>
-              <p className="mt-4 text-xs text-ink-3">
+              <p className="mt-4 max-w-prose text-xs text-ink-3">
+                비밀번호를 잊었으면 선생님에게 말씀하세요 — 새로 발급해 드립니다.
                 일기는 내 계정에만 저장되고, API 키는 브라우저를 벗어나지 않습니다.
               </p>
             </div>
 
             <p className="mt-6 border-t border-rule-2 pt-5 text-sm text-ink-3">
-              그냥 어떤 앱인지 보고 싶다면{" "}
+              계정이 없어도 어떤 앱인지 볼 수 있습니다 —{" "}
               <a
                 href={appUrl("/?demo=1")}
                 className="font-medium text-ink underline underline-offset-4"
               >
                 샘플 데이터로 둘러보기
-              </a>{" "}
-              — 가입도 API 키도 필요 없습니다.
+              </a>
             </p>
           </div>
         </div>
       </div>
     </div>
-  )
-}
-
-function Tab({
-  on,
-  onClick,
-  children,
-}: {
-  on: boolean
-  onClick: () => void
-  children: ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={on}
-      onClick={onClick}
-      className={`-mb-px border-b-2 pb-2.5 font-mono text-xs tracking-[0.14em] uppercase transition-colors ${
-        on ? "border-pen font-semibold text-ink" : "border-transparent text-ink-3 hover:text-ink"
-      }`}
-    >
-      {children}
-    </button>
   )
 }
 
