@@ -66,6 +66,10 @@ export const demoStore = {
     store().profile.weeklyGoal = goal
   },
 
+  patchProfile(patch: Partial<Pick<UserProfile, "survey" | "templates">>) {
+    Object.assign(store().profile, patch)
+  },
+
   setGame(patch: Partial<Pick<UserProfile, "level" | "exp" | "titles" | "quests">>) {
     Object.assign(store().profile, patch)
   },

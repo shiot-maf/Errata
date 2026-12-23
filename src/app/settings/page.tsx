@@ -34,7 +34,13 @@ import {
   type ProviderId,
 } from "@/lib/ai/provider"
 import { useBrowserValue } from "@/lib/browserStore"
-import { listEntries, listMistakes, listSaved, setWeeklyGoal } from "@/lib/firebase/db"
+import {
+  listEntries,
+  listMistakes,
+  listSaved,
+  setTemplates,
+  setWeeklyGoal,
+} from "@/lib/firebase/db"
 import { buildBackup, buildMarkdown, downloadFile } from "@/lib/export"
 import { signOutUser } from "@/lib/firebase/auth"
 import { toDateKey } from "@/lib/dates"
@@ -304,6 +310,25 @@ export default function SettingsPage() {
             </option>
           ))}
         </select>
+      </Section>
+
+      <Section
+        title="문장 틀"
+        description="일기 입력창 위에 빈칸이 있는 문장 틀 블록을 둡니다. 시작이 막힐 때 꺼내 쓰는 도구예요."
+      >
+        <Segmented
+          label="문장 틀 보이기"
+          options={[
+            { value: "on", label: "켜기" },
+            { value: "off", label: "끄기" },
+          ]}
+          value={profile?.templates ? "on" : "off"}
+          onChange={async (v) => {
+            await setTemplates(user.uid, v === "on")
+            await refreshProfile()
+            setStatus(v === "on" ? "문장 틀을 켰어요." : "문장 틀을 껐어요.")
+          }}
+        />
       </Section>
 
       <Section

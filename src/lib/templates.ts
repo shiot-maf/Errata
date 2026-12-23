@@ -9,7 +9,18 @@
  * 빈칸은 BLANK 하나로 통일한다. 넣은 뒤 첫 빈칸을 골라두면 바로 타이핑해서
  * 덮어쓸 수 있다.
  */
+import type { WritingSurvey } from "./types"
+
 export const BLANK = "___"
+
+/**
+ * 문장 틀은 모두에게 주지 않는다. 시작이 막히는 사람에게는 문턱을 낮춰주지만,
+ * 이미 쓸 줄 아는 사람에게는 같은 틀만 반복하게 만드는 버팀목이 된다.
+ * 수준이 낮다고 했거나 일기가 부담된다고 한 사람에게만 켠다.
+ */
+export function wantsTemplates(s: Pick<WritingSurvey, "level" | "burden">): boolean {
+  return s.level === "beginner" || s.burden === "heavy"
+}
 
 export interface SentenceTemplate {
   en: string

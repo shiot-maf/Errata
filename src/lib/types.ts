@@ -121,6 +121,23 @@ export interface UserProfile {
   /** 마일스톤 레벨에서 얻은 칭호 */
   titles: string[]
   quests: Quest[]
+
+  /**
+   * 처음 쓰기 전에 묻는 두 문항. 아직 안 물었으면 없다(undefined).
+   * 건너뛴 사람은 답이 null로 남는다 — "안 물었다"와 "안 답했다"를 가른다.
+   */
+  survey?: WritingSurvey
+  /** 일기 입력창에 문장 틀 블록을 보여줄지. 설문으로 정해지고 설정에서 바꾼다. */
+  templates?: boolean
+}
+
+export type EnglishLevel = "beginner" | "intermediate" | "advanced"
+export type DiaryBurden = "heavy" | "some" | "light"
+
+export interface WritingSurvey {
+  level: EnglishLevel | null
+  burden: DiaryBurden | null
+  answeredAt: number
 }
 
 /** 저장함에 담아둔 표현 */

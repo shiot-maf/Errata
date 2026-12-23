@@ -14,7 +14,16 @@ import {
   type QueryDocumentSnapshot,
 } from "firebase/firestore"
 import { db } from "./client"
-import type { Entry, Feedback, Mistake, RawFeedback, SavedItem, UserProfile } from "../types"
+import type {
+  Entry,
+  Feedback,
+  Mistake,
+  RawFeedback,
+  SavedItem,
+  UserProfile,
+  WritingSurvey,
+} from "../types"
+import { wantsTemplates } from "../templates"
 import type { Severity } from "../taxonomy"
 import { nextStreak, toDateKey } from "../dates"
 import { nextSchedule, type Grade, type Scheduled } from "../review/schedule"
@@ -121,6 +130,19 @@ function withGameDefaults(data: UserProfile): UserProfile {
 export async function setWeeklyGoal(uid: string, goal: number): Promise<void> {
   if (isDemo()) return demoStore.setWeeklyGoal(Math.max(1, Math.min(7, goal)))
   await updateDoc(userRef(uid), { weeklyGoal: Math.max(1, Math.min(7, goal)) })
+}
+
+/** 처음 쓰기 전 설문. 답에 따라 문장 틀을 켤지도 같이 정한다. */
+export async function saveWritingSurvey(uid: string, survey: WritingSurvey): Promise<void> {
+  const patch = { survey, templates: wantsTemplates(survey) }
+  if (isDemo()) return demoStore.patchProfile(patch)
+  await updateDoc(userRef(uid), patch)
+}
+
+/** 설정에서 문장 틀을 직접 켜고 끈다 — 설문 결과보다 본인 선택이 앞선다. */
+export async function setTemplates(uid: string, on: boolean): Promise<void> {
+  if (isDemo()) return demoStore.patchProfile({ templates: on })
+  await updateDoc(userRef(uid), { templates: on })
 }
 
 // ── 일기 ──────────────────────────────────────────────────────────

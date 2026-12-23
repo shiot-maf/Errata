@@ -10,6 +10,7 @@ import { ApiKeyPrompt } from "@/components/ApiKeyPrompt"
 import { FeedbackView } from "@/components/FeedbackView"
 import { TextSizeControl, useTextSize } from "@/components/TextSizeControl"
 import { TemplateChips } from "@/components/TemplateChips"
+import { WritingSurvey } from "@/components/WritingSurvey"
 import { BLANK, insertTemplate, type SentenceTemplate } from "@/lib/templates"
 import { needsApiKey, requestFeedback, FeedbackError } from "@/lib/ai/client"
 import {
@@ -20,6 +21,7 @@ import {
   listMistakes,
   saveEntry,
   saveFeedback,
+  saveWritingSurvey,
 } from "@/lib/firebase/db"
 import { EXP } from "@/lib/game"
 import { currentWeekKeys } from "@/lib/dates"
@@ -60,7 +62,7 @@ const NUDGES = [
 ]
 
 export default function WritePage() {
-  const { user, refreshProfile } = useAuth()
+  const { user, profile, refreshProfile } = useAuth()
   const router = useRouter()
   const { size, index: sizeIndex, set: setSize } = useTextSize()
 
@@ -134,6 +136,8 @@ export default function WritePage() {
   }
 
   const hasBlank = text.includes(BLANK)
+  // 설문은 한 번만 묻는다. 건너뛴 사람도 답한 것으로 친다.
+  const needsSurvey = profile != null && profile.survey === undefined
 
   const analyze = async () => {
     if (words < 5) return
@@ -291,9 +295,22 @@ export default function WritePage() {
         </p>
 
         {/* 글자 수는 아래 Count 블록에서 한 번만 보여준다 */}
-        <div className="mt-5">
-          <TemplateChips onPick={pickTemplate} />
-        </div>
+        {needsSurvey && (
+          <div className="mt-5">
+            <WritingSurvey
+              onDone={async (s) => {
+                await saveWritingSurvey(user.uid, s)
+                await refreshProfile()
+              }}
+            />
+          </div>
+        )}
+
+        {profile?.templates && (
+          <div className="mt-5">
+            <TemplateChips onPick={pickTemplate} />
+          </div>
+        )}
 
         <div className="mt-4 flex items-center justify-end">
           <TextSizeControl index={sizeIndex} onChange={setSize} />
