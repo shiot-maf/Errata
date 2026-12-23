@@ -9,6 +9,8 @@ import { PageHeader } from "@/components/AppShell"
 import { ApiKeyPrompt } from "@/components/ApiKeyPrompt"
 import { FeedbackView } from "@/components/FeedbackView"
 import { TextSizeControl, useTextSize } from "@/components/TextSizeControl"
+import { TemplateChips } from "@/components/TemplateChips"
+import { BLANK, insertTemplate, type SentenceTemplate } from "@/lib/templates"
 import { needsApiKey, requestFeedback, FeedbackError } from "@/lib/ai/client"
 import {
   award,
@@ -109,7 +111,29 @@ export default function WritePage() {
     el.style.height = `${Math.max(el.scrollHeight, 256)}px`
   }, [text, size])
 
+  // 틀을 넣은 뒤 고를 범위. 값이 바뀐 다음 렌더에서 골라야 커서가 제자리에 선다.
+  const pendingSelect = useRef<[number, number] | null>(null)
+  useEffect(() => {
+    const el = textareaRef.current
+    const sel = pendingSelect.current
+    if (!el || !sel) return
+    pendingSelect.current = null
+    el.focus()
+    el.setSelectionRange(sel[0], sel[1])
+  }, [text])
+
   if (!user) return null
+
+  const pickTemplate = (t: SentenceTemplate) => {
+    const el = textareaRef.current
+    // 입력창에 커서가 있으면 그 자리에, 아니면 글 끝에 넣는다
+    const at = el && document.activeElement === el ? el.selectionStart : text.length
+    const next = insertTemplate(text, at, t.en)
+    pendingSelect.current = next.select
+    setText(next.text)
+  }
+
+  const hasBlank = text.includes(BLANK)
 
   const analyze = async () => {
     if (words < 5) return
@@ -267,7 +291,11 @@ export default function WritePage() {
         </p>
 
         {/* 글자 수는 아래 Count 블록에서 한 번만 보여준다 */}
-        <div className="mt-5 flex items-center justify-end">
+        <div className="mt-5">
+          <TemplateChips onPick={pickTemplate} />
+        </div>
+
+        <div className="mt-4 flex items-center justify-end">
           <TextSizeControl index={sizeIndex} onChange={setSize} />
         </div>
 
@@ -306,6 +334,11 @@ export default function WritePage() {
       </div>
 
       <div className="mt-6 space-y-4">
+        {hasBlank && (
+          <p className="text-xs text-pen">
+            아직 채우지 않은 빈칸({BLANK})이 있어요. 채우고 첨삭하면 더 정확해요.
+          </p>
+        )}
         {needsKey && <ApiKeyPrompt onSaved={() => void analyze()} />}
         {error && <ErrorNote>{error}{errorKind && <ErrorWay kind={errorKind} />}</ErrorNote>}
         {analyzing && <Loading label="첨삭하는 중… 20초쯤 걸려요" />}
