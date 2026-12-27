@@ -13,6 +13,7 @@ import {
 import { auth } from "./client"
 import { ensureProfile, setProfileName } from "./db"
 import { claimHandle } from "./handles"
+import { isDemo } from "../demo/store"
 
 const provider = new GoogleAuthProvider()
 
@@ -68,6 +69,29 @@ export async function signUpWithEmail(
   return user
 }
 
+/**
+ * 이름 바꾸기.
+ *
+ * 이름이 두 군데에 산다. Firebase 계정의 displayName과 프로필 문서의 같은
+ * 이름이다. 화면은 프로필 문서를 읽지만 계정 쪽을 안 고치면 다음에
+ * 로그인했을 때 둘이 어긋나 보인다. 함께 고친다.
+ *
+ * 가입할 때 한 번 적고 끝이었는데, 선생님이 발급한 계정은 받은 이름 그대로
+ * 살아야 했다. 프로필에서 고칠 수 있게 한다.
+ */
+export async function changeDisplayName(name: string): Promise<void> {
+  if (isDemo()) throw new Error("데모 모드에서는 이름을 바꿀 수 없어요.")
+
+  const user = auth.currentUser
+  if (!user) throw new Error("로그인이 풀렸어요. 다시 들어와주세요.")
+
+  const displayName = name.trim()
+  if (!displayName) throw new Error("이름을 입력해주세요.")
+
+  await updateProfile(user, { displayName })
+  await setProfileName(user.uid, displayName)
+}
+
 export function resetPassword(email: string) {
   return sendPasswordResetEmail(auth, email.trim())
 }
@@ -109,6 +133,13 @@ export function authErrorMessage(e: unknown): string {
       return "로그인 창이 닫혔어요."
     case "auth/unauthorized-domain":
       return "이 도메인이 Firebase에 등록되지 않았어요. 콘솔의 승인된 도메인에 추가해주세요."
+    case "auth/admin-restricted-operation":
+      /*
+       * 콘솔에서 가입(create)을 꺼두면 이 코드가 온다. 화면에는 가입 양식이
+       * 그대로 있으므로 사용자는 자기가 뭘 잘못했는지 모른다. 막아둔 게
+       * 맞으니 오류라기보다 안내다 — 어디로 가야 하는지만 말해준다.
+       */
+      return "지금은 가입을 받지 않아요. 계정은 선생님에게 받으세요."
     case "auth/operation-not-allowed":
       // 콘솔에서 이메일 로그인을 켜지 않았을 때. 코드를 그대로 보여주면
       // 사용자는 자기 잘못인 줄 안다.

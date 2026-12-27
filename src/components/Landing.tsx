@@ -10,6 +10,7 @@ import {
   signUpWithEmail,
 } from "@/lib/firebase/auth"
 import { HandleInput, useHandleCheck } from "./HandleField"
+import { toLoginEmail } from "@/lib/studentEmail"
 import { ErrorNote } from "./ui"
 
 /**
@@ -57,13 +58,24 @@ export function Landing() {
     await run("email", () =>
       signup
         ? signUpWithEmail(name, email, password, check.handle || undefined)
-        : signInWithEmail(email, password),
+        : // 선생님이 발급한 학생은 자기 주소가 아니라 아이디를 안다.
+          // @가 없으면 학생 도메인을 붙여준다.
+          signInWithEmail(toLoginEmail(email), password),
     )
   }
 
   const forgot = async () => {
     if (!email.trim()) {
       setError("비밀번호를 다시 정할 주소를 먼저 적어주세요.")
+      return
+    }
+    /*
+     * 선생님이 발급한 계정의 주소는 받지 않는 주소다. 거기로 보내면
+     * Firebase는 성공이라고 답하고 메일은 아무 데도 가지 않는다 —
+     * 학생은 오지 않을 메일을 기다린다. 차라리 솔직하게 말한다.
+     */
+    if (!email.includes("@")) {
+      setError("아이디로는 재설정 메일을 보낼 수 없어요. 선생님에게 말씀하세요.")
       return
     }
     const ok = await run("reset", () => resetPassword(email))
@@ -168,13 +180,17 @@ export function Landing() {
                 </Field>
               )}
 
-              <Field label="이메일">
+              <Field
+                label={signup ? "이메일" : "아이디 또는 이메일"}
+                hint={signup ? undefined : "선생님께 받은 아이디(@ 없이)도 됩니다."}
+              >
                 <input
-                  type="email"
+                  type={signup ? "email" : "text"}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
-                  autoComplete="email"
+                  autoComplete={signup ? "email" : "username"}
+                  autoCapitalize="none"
                   spellCheck={false}
                   className="w-full rounded-xl border border-field bg-transparent px-3 py-2.5 font-mono text-sm"
                 />

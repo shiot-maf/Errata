@@ -43,11 +43,11 @@ export interface ProfileSummary {
 
 export function ProfileSheet({
   summary,
-  handleAction,
+  ownerActions,
 }: {
   summary: ProfileSummary
-  /** 내 프로필일 때만 오는 핸들 조작부. 남의 프로필에는 오지 않는다. */
-  handleAction?: ReactNode
+  /** 내 프로필일 때만 오는 조작부(이름·핸들). 남의 프로필에는 오지 않는다. */
+  ownerActions?: ReactNode
 }) {
   return (
     <div className="space-y-12">
@@ -59,7 +59,7 @@ export function ProfileSheet({
         준다. 이름과 지표는 그 아래에서 격자를 설명한다.
       */}
       <YearStamp activity={summary.activity} />
-      <Identity summary={summary} handleAction={handleAction} />
+      <Identity summary={summary} ownerActions={ownerActions} />
       <LevelBlock level={summary.level} exp={summary.exp} />
       <Titles titles={summary.titles} />
       <Counted summary={summary} />
@@ -96,10 +96,10 @@ function YearStamp({ activity }: { activity: ProfileSummary["activity"] }) {
 
 function Identity({
   summary,
-  handleAction,
+  ownerActions,
 }: {
   summary: ProfileSummary
-  handleAction?: ReactNode
+  ownerActions?: ReactNode
 }) {
   const name = summary.displayName?.trim() || "이름 없음"
   return (
@@ -130,7 +130,7 @@ function Identity({
           </p>
         )}
         <p className="label-sm mt-1.5">{formatSince(summary.since)}부터</p>
-        {handleAction}
+        {ownerActions}
         <p className="mt-3 text-sm text-ink-2">
           지금{" "}
           <b className={`tabnum font-semibold ${summary.wroteToday ? "" : "text-pen"}`}>
