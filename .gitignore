@@ -9,3 +9,7 @@ next-env.d.ts
 # 서비스 계정 키 — 계정을 통째로 쥐는 열쇠다. 절대 커밋하지 말 것.
 service-account*.json
 *-firebase-adminsdk-*.json
+
+# Firebase 에뮬레이터가 남기는 것
+firestore-debug.log
+firebase-debug.log
