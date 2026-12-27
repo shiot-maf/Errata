@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/AppShell"
 import { Loading } from "@/components/ui"
 import { ProfileSheet, type ProfileSummary } from "@/components/ProfileSheet"
 import { HandleEditor } from "@/components/HandleEditor"
+import { NameEditor } from "@/components/NameEditor"
 import { listEntries, listMistakes, listSaved } from "@/lib/firebase/db"
 import { dailyActivity } from "@/lib/analysis/aggregate"
 import { EXPRESSION_SLUG, collectReviewItems } from "@/lib/review/item"
@@ -114,12 +115,18 @@ export default function ProfilePage() {
       />
       <ProfileSheet
         summary={summary}
-        handleAction={
-          <HandleEditor
-            uid={user.uid}
-            current={profile?.handle ?? null}
-            onDone={refreshProfile}
-          />
+        ownerActions={
+          <>
+            <NameEditor
+              current={profile?.displayName ?? user.displayName}
+              onDone={refreshProfile}
+            />
+            <HandleEditor
+              uid={user.uid}
+              current={profile?.handle ?? null}
+              onDone={refreshProfile}
+            />
+          </>
         }
       />
 
