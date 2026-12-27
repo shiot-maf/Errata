@@ -1,4 +1,5 @@
 import type { Quest } from "./game"
+import type { Role } from "./org"
 import type { Severity } from "./taxonomy"
 
 /** AI가 짚어낸 실수 하나. Firestore에는 이 형태로 평평하게 저장된다. */
@@ -45,6 +46,15 @@ export interface Entry {
   updatedAt: number
   /** 첨삭 결과 — 아직 첨삭 전이면 null */
   feedback: Feedback | null
+
+  /**
+   * 어느 과제로 쓴 일기인가. 숙제가 아니면 없다.
+   *
+   * 날짜만으로는 가를 수 없다 — 마감이 금요일인 과제에 목요일 일기를 쓴
+   * 학생과, 그냥 일기를 쓴 학생이 똑같이 보인다. 과제를 내는 것은 A5지만
+   * 자리는 지금 잡아둔다.
+   */
+  assignmentId?: string | null
 }
 
 /** AI 첨삭 결과 (일기 문서 안에 통째로 들어간다) */
@@ -129,6 +139,19 @@ export interface UserProfile {
   survey?: WritingSurvey
   /** 일기 입력창에 문장 틀 블록을 보여줄지. 설문으로 정해지고 설정에서 바꾼다. */
   templates?: boolean
+
+  // ── 학원 ──
+  //
+  // 개인 사용자에게는 둘 다 없다. 있으면 학원 계정이고, 그때부터 화면이
+  // 갈린다 — 첨삭은 학원 키로 가고, 설정의 API 키 칸은 사라지고, 쓰기
+  // 화면에 "선생님이 읽습니다"가 붙는다.
+  //
+  // 진짜 권한은 토큰의 커스텀 클레임이 쥔다. 이 두 필드는 그 사본이다.
+  // 클레임은 토큰을 새로 받아야 반영되므로 첫 로그인에는 비어 있을 수
+  // 있는데, 그때 화면이 개인 모드로 뜨는 것을 막는 보조 신호다.
+  // 문서는 학생이 고칠 수 있으니 서버는 절대 이것을 믿지 않는다.
+  orgId?: string | null
+  role?: Role | null
 }
 
 export type EnglishLevel = "beginner" | "intermediate" | "advanced"
