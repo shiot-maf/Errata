@@ -9,6 +9,8 @@ import { FeedbackView } from "@/components/FeedbackView"
 import { ApiKeyPrompt } from "@/components/ApiKeyPrompt"
 import { deleteEntry, getEntry, listMistakes, saveFeedback } from "@/lib/firebase/db"
 import { FeedbackError, needsApiKey, requestFeedback } from "@/lib/ai/client"
+import { requestAcademyFeedback } from "@/lib/ai/academy"
+import { inOrg } from "@/lib/org"
 import { formatKoFull } from "@/lib/dates"
 import type { Entry, Mistake } from "@/lib/types"
 
@@ -21,7 +23,7 @@ export default function EntryDetailPage() {
 }
 
 function EntryDetail() {
-  const { user, refreshProfile } = useAuth()
+  const { user, profile, refreshProfile } = useAuth()
   const router = useRouter()
   const id = useSearchParams().get("id") ?? ""
 
@@ -97,7 +99,9 @@ function EntryDetail() {
   }
 
   const analyze = async () => {
-    if (needsApiKey()) {
+    // 학원 학생에게는 키를 묻지 않는다 — 학원 키는 서버에만 있다.
+    const academy = inOrg(profile)
+    if (!academy && needsApiKey()) {
       setNeedsKey(true)
       return
     }
@@ -105,14 +109,19 @@ function EntryDetail() {
     setError(null)
     setNeedsKey(false)
     try {
-      // 이 일기 자신의 실수는 이력에서 빼야 같은 지적을 되풀이하지 않는다.
-      const history = (await listMistakes(user.uid, 80)).filter((m) => m.entryId !== id)
-      const { feedback, model } = await requestFeedback({
-        text: entry.text,
-        dateKey: entry.dateKey,
-        recentMistakes: history,
-      })
-      await saveFeedback(user.uid, id, entry.dateKey, feedback, model)
+      if (academy) {
+        // 서버가 이력에서 이 일기 자신을 빼고, 결과도 직접 쓴다.
+        await requestAcademyFeedback(id)
+      } else {
+        // 이 일기 자신의 실수는 이력에서 빼야 같은 지적을 되풀이하지 않는다.
+        const history = (await listMistakes(user.uid, 80)).filter((m) => m.entryId !== id)
+        const { feedback, model } = await requestFeedback({
+          text: entry.text,
+          dateKey: entry.dateKey,
+          recentMistakes: history,
+        })
+        await saveFeedback(user.uid, id, entry.dateKey, feedback, model)
+      }
       reload()
       await refreshProfile()
     } catch (e) {

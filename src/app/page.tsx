@@ -13,6 +13,8 @@ import { TemplateChips } from "@/components/TemplateChips"
 import { WritingSurvey } from "@/components/WritingSurvey"
 import { BLANK, insertTemplate, type SentenceTemplate } from "@/lib/templates"
 import { needsApiKey, requestFeedback, FeedbackError } from "@/lib/ai/client"
+import { requestAcademyFeedback } from "@/lib/ai/academy"
+import { inOrg } from "@/lib/org"
 import {
   award,
   countWords,
@@ -141,7 +143,12 @@ export default function WritePage() {
 
   const analyze = async () => {
     if (words < 5) return
-    if (needsApiKey()) {
+    /*
+     * 학원 학생에게는 키를 묻지 않는다. 학원 키는 서버에만 있고, 학생
+     * 화면에 키 입력창이 뜨면 그건 안내가 아니라 혼란이다.
+     */
+    const academy = inOrg(profile)
+    if (!academy && needsApiKey()) {
       setNeedsKey(true)
       return
     }
@@ -154,18 +161,33 @@ export default function WritePage() {
     abortRef.current = controller
 
     try {
-      // 지난 실수를 같이 넘겨서 "이거 저번에도 틀렸어요"를 짚어줄 수 있게 한다.
-      const history = await listMistakes(user.uid, 60)
+      /*
+       * 어느 쪽이든 저장이 먼저다. 학원 쪽은 서버가 저장된 본문을 읽어
+       * 첨삭하므로, 저장하지 않으면 첨삭할 글이 없다.
+       */
+      const history = academy
+        ? [] // 학원 쪽은 이력도 서버가 직접 읽는다 (보내온 목록은 받지 않는다)
+        : await listMistakes(user.uid, 60)
       const id = await saveEntry(user.uid, { id: entryId ?? undefined, dateKey, text })
       if (!entryId) setEntryId(id)
 
-      const { feedback, model } = await requestFeedback({
-        text,
-        dateKey,
-        recentMistakes: history,
-        signal: controller.signal,
-      })
-      await saveFeedback(user.uid, id, dateKey, feedback, model)
+      /*
+       * 학원 쪽은 결과를 여기서 저장하지 않는다. 서버가 이미 썼다 —
+       * 규칙도 학생의 쓰기를 거절한다. 돌아온 것은 화면에 보여주기 위한
+       * 사본일 뿐이다.
+       */
+      const { feedback } = academy
+        ? await requestAcademyFeedback(id, controller.signal)
+        : await (async () => {
+            const got = await requestFeedback({
+              text,
+              dateKey,
+              recentMistakes: history,
+              signal: controller.signal,
+            })
+            await saveFeedback(user.uid, id, dateKey, got.feedback, got.model)
+            return got
+          })()
 
       setEntry(await getEntry(user.uid, id))
       setCorrections(feedback.corrections)

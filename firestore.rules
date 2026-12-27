@@ -58,15 +58,71 @@ service cloud.firestore {
     /*
      * 사용자 — 프로필, 일기, 실수, 저장함.
      *
-     * A2에서 mistakes가 학생에게 읽기 전용이 된다. 지금은 브라우저가 첨삭
-     * 결과를 직접 쓰기 때문에 여기서 먼저 막으면 앱이 그날로 멈춘다.
-     * 프록시가 그 쓰기를 넘겨받는 PR에서 함께 닫는다 — 규칙과 쓰는 쪽은
-     * 한 벌이라 따로 올리면 둘 중 하나가 반드시 깨진다.
+     * 여기서 길이 둘로 갈린다. 개인 사용자는 자기 키로 첨삭을 부르고 그
+     * 결과를 직접 쓴다 — 자기 공책이니 당연하다. 학원 학생은 본문만 쓰고,
+     * 첨삭 결과는 서버가 쓴다. 자기 성적표를 고칠 수 있으면 숙제 평가
+     * 도구로서는 그것 하나로 무의미해진다.
+     *
+     * 가르는 기준은 토큰의 orgId다. 규칙에서 클레임을 읽는 것은 공짜고,
+     * 무엇보다 학생이 고칠 수 없다 — 프로필 문서의 orgId는 학생이 지울 수
+     * 있으니 여기서 쓰면 안 된다.
+     *
+     * 하위 컬렉션을 하나씩 적은 이유가 있다. 예전에는 match /{sub=**} 하나로
+     * 덮었는데, Firestore는 들어맞는 규칙을 전부 보고 하나라도 허락하면
+     * 통과시킨다. 그 포괄 규칙을 남겨두면 아래의 어떤 금지도 효력이 없다.
      */
+    function inOrg() {
+      return request.auth != null && 'orgId' in request.auth.token;
+    }
+
     match /diaryUsers/{uid} {
+      // 프로필은 본인 것이다. 레벨·EXP·스트릭도 여전히 브라우저가 쓴다 —
+      // 조작할 수 있지만 성적 근거로 쓰지 않기로 했다. 콘솔은 서버가 센
+      // 숫자만 보여준다.
       allow read, write: if isMe(uid);
 
-      match /{sub=**} {
+      /*
+       * 일기 — 본문은 본인이 쓴다. 학원 학생은 feedback 칸만 건드리지
+       * 못한다. 그 칸이 리포트의 점수와 교정본이 사는 자리다.
+       */
+      match /entries/{entryId} {
+        allow read: if isMe(uid);
+        allow delete: if isMe(uid);
+
+        allow create: if isMe(uid)
+          && (!inOrg() || !('feedback' in request.resource.data)
+              || request.resource.data.feedback == null);
+
+        allow update: if isMe(uid)
+          && (!inOrg() || request.resource.data.feedback == resource.data.feedback);
+      }
+
+      /*
+       * 실수 — 학원 학생은 만들지 못한다. 서버가 쓴다.
+       *
+       * 다만 복습은 해야 한다. 맞혔는지 틀렸는지에 따라 상자가 오르내리고
+       * 다음 만날 날이 정해지는데, 그건 브라우저가 쓴다. 그 다섯 칸만 연다 —
+       * 여기를 통째로 막으면 복습 화면이 그날로 멈춘다.
+       *
+       * 지우기는 연다. 두 가지 이유다. 일기를 지우면 거기서 나온 실수도 함께
+       * 지우는데, 여기를 막으면 그 묶음 쓰기가 통째로 거절되어 일기 삭제가
+       * 아예 안 된다. 그리고 지우는 것은 위조가 아니라 자기 손해다 — 선생님이
+       * 보는 기록은 grading 문서에 있고 거기엔 학생의 손이 닿지 않는다.
+       */
+      match /mistakes/{mistakeId} {
+        allow read: if isMe(uid);
+        allow create: if isMe(uid) && !inOrg();
+        allow delete: if isMe(uid);
+
+        allow update: if isMe(uid)
+          && (!inOrg()
+              || request.resource.data.diff(resource.data).affectedKeys()
+                   .hasOnly(['box', 'dueAt', 'reviewCount', 'lastReviewedAt',
+                             'lastReviewCorrect']));
+      }
+
+      // 저장함은 본인 것이다. 첨삭과 상관없다.
+      match /saved/{savedId} {
         allow read, write: if isMe(uid);
       }
     }
