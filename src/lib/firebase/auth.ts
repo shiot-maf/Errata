@@ -133,6 +133,13 @@ export function authErrorMessage(e: unknown): string {
       return "로그인 창이 닫혔어요."
     case "auth/unauthorized-domain":
       return "이 도메인이 Firebase에 등록되지 않았어요. 콘솔의 승인된 도메인에 추가해주세요."
+    case "auth/admin-restricted-operation":
+      /*
+       * 콘솔에서 가입(create)을 꺼두면 이 코드가 온다. 화면에는 가입 양식이
+       * 그대로 있으므로 사용자는 자기가 뭘 잘못했는지 모른다. 막아둔 게
+       * 맞으니 오류라기보다 안내다 — 어디로 가야 하는지만 말해준다.
+       */
+      return "지금은 가입을 받지 않아요. 계정은 선생님에게 받으세요."
     case "auth/operation-not-allowed":
       // 콘솔에서 이메일 로그인을 켜지 않았을 때. 코드를 그대로 보여주면
       // 사용자는 자기 잘못인 줄 안다.
