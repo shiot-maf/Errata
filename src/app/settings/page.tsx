@@ -3,6 +3,7 @@
 import { useState } from "react"
 import Link from "next/link"
 import { useAuth } from "@/components/AuthProvider"
+import { inOrg } from "@/lib/org"
 import { PageHeader } from "@/components/AppShell"
 import { ErrorNote, Pill, Section, Segmented } from "@/components/ui"
 import { TextSizeControl, useTextSize } from "@/components/TextSizeControl"
@@ -49,6 +50,7 @@ const readWorkspace = () => getWorkspaceId() ?? ""
 
 export default function SettingsPage() {
   const { user, profile, refreshProfile } = useAuth()
+  const academy = inOrg(profile)
   const { index: sizeIndex, set: setSize } = useTextSize()
 
   const [keyValue, setKeyValue] = useState("")
@@ -140,6 +142,24 @@ export default function SettingsPage() {
       </p>
       {error && <ErrorNote>{error}</ErrorNote>}
 
+      {/*
+        학원 계정에는 제공자도 키도 모델도 보이지 않는다.
+        첨삭은 서버가 학원 키로 부르므로 학생이 고를 것이 없고, 고를 수
+        있는 것처럼 보이는 칸은 그 자체로 오해다 — 넣어봐야 쓰이지 않는다.
+        개인 사용자에게는 그대로 남는다(설계 노트 구멍 9).
+      */}
+      {academy ? (
+        <Section
+          title="첨삭"
+          description="첨삭은 학원에서 대신 부릅니다. 따로 넣을 키가 없어요."
+        >
+          <p className="max-w-prose text-sm text-ink-3">
+            하루에 받을 수 있는 횟수가 정해져 있습니다. 다 쓰면 다음 날 다시
+            채워져요. 첨삭이 안 될 때는 선생님에게 말씀하세요.
+          </p>
+        </Section>
+      ) : (
+        <>
       <Section
         title="첨삭 제공자"
         description="첨삭은 브라우저에서 제공자로 직접 갑니다. Anthropic은 크레딧을 충전해야 하고, OpenAI 호환 쪽은 무료 티어가 있는 곳이 많아요."
@@ -276,6 +296,8 @@ export default function SettingsPage() {
           ))}
         </select>
       </Section>
+        </>
+      )}
         </>
       )}
 

@@ -11,6 +11,7 @@ import { currentWeekKeys, toDateKey } from "@/lib/dates"
 import { dueCount } from "@/lib/review/schedule"
 import { collectReviewItems } from "@/lib/review/item"
 import { isDemo } from "@/lib/demo/store"
+import { isTeacher } from "@/lib/org"
 import { notifyStoredValueChanged } from "@/lib/browserStore"
 import { onDueCount } from "@/lib/review/dueSignal"
 import { expToNext } from "@/lib/game"
@@ -27,6 +28,7 @@ import {
   Flame,
   Spinner,
   User,
+  Users,
 } from "./icons"
 import type { Entry } from "@/lib/types"
 
@@ -49,6 +51,15 @@ const NAV = [
   { href: "/profile", label: "프로필", Icon: User },
 ]
 
+/**
+ * 선생님에게만 하나 더.
+ *
+ * 맨 앞에 둔다 — 선생님이 앱을 여는 이유가 콘솔이지 자기 일기가 아니다.
+ * 학생에게는 아예 보이지 않지만, 안 보이는 것은 안내일 뿐이다. 주소를 쳐서
+ * 들어와도 콘솔 API가 역할을 다시 보고 거절한다.
+ */
+const CONSOLE = { href: "/console", label: "콘솔", Icon: Users }
+
 /** 설정은 프로필 안에 산다 — 설정 화면에서도 프로필 탭이 켜져 있어야 한다 */
 const NESTED: Record<string, string[]> = {
   "/profile": ["/settings"],
@@ -63,6 +74,7 @@ const EDITION: Record<string, string> = {
   "/review": "Drill",
   "/profile": "Profile",
   "/settings": "Settings",
+  "/console": "Console",
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -155,6 +167,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   // 라우트 표(NAV·EDITION)의 키는 슬래시 없는 쪽이라 여기서 맞춰준다.
   const route = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname
 
+  /*
+   * 콘솔은 사이드바를 걷어낸다.
+   *
+   * 캘린더·주간 목표·퀘스트는 전부 보는 사람 자신의 일기 이야기다.
+   * 남의 반을 보는 화면 옆에 "오늘 일기 쓰기 0/1"이 붙어 있으면 그건
+   * 거들기가 아니라 방해다. 판권줄의 스트릭·레벨·단어 수도 같은 이유로
+   * 내린다 — 특히 "0 ENTRIES"는 반이 아무것도 안 낸 것처럼 읽힌다.
+   */
+  const bare = route === "/console"
+
+  // 선생님이면 탭이 하나 늘어난다.
+  const nav = isTeacher(profile?.role ?? null) ? [CONSOLE, ...NAV] : NAV
+
   const isActive = (href: string) =>
     href === "/"
       ? route === "/"
@@ -191,7 +216,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
             {/* 데스크톱 내비 */}
             <nav aria-label="주 메뉴" className="ml-auto hidden gap-6 pb-1 md:flex">
-              {NAV.map((item) => {
+              {nav.map((item) => {
                 const on = isActive(item.href)
                 return (
                   <Link
@@ -228,14 +253,16 @@ export function AppShell({ children }: { children: ReactNode }) {
             레벨과 스트릭은 판권줄에 눌려 있기엔 이 앱에서 가장 자주 보는
             숫자다. 눌러서 펼친 자리(프로필)로 가게 한다.
           */}
-          <Link
-            href="/profile"
-            aria-label={profileLabel(profile, wroteToday)}
-            className="inline-flex flex-wrap items-center gap-x-5 gap-y-1.5 hover:text-ink"
-          >
-            <StreakMark streak={profile?.streak ?? 0} atRisk={!wroteToday} />
-            <LevelMark level={profile?.level ?? 1} exp={profile?.exp ?? 0} />
-          </Link>
+          {!bare && (
+            <Link
+              href="/profile"
+              aria-label={profileLabel(profile, wroteToday)}
+              className="inline-flex flex-wrap items-center gap-x-5 gap-y-1.5 hover:text-ink"
+            >
+              <StreakMark streak={profile?.streak ?? 0} atRisk={!wroteToday} />
+              <LevelMark level={profile?.level ?? 1} exp={profile?.exp ?? 0} />
+            </Link>
+          )}
 
           {due > 0 && (
             <Link
@@ -246,25 +273,30 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Link>
           )}
 
-          <span className="ml-auto hidden md:inline">
-            {(profile?.totalWords ?? 0).toLocaleString()} words logged ·{" "}
-            {profile?.totalEntries ?? 0} entries
-          </span>
+          {!bare && (
+            <span className="ml-auto hidden md:inline">
+              {(profile?.totalWords ?? 0).toLocaleString()} words logged ·{" "}
+              {profile?.totalEntries ?? 0} entries
+            </span>
+          )}
         </div>
 
         {demo && <DemoBanner />}
 
         {/* ── 본문 ── */}
-        <div className="grid md:grid-cols-[1fr_264px]">
+        <div className={bare ? "grid" : "grid md:grid-cols-[1fr_264px]"}>
           <main
             id="main"
             tabIndex={-1}
-            className="min-w-0 px-5 pt-6 pb-24 md:border-r md:border-rule md:px-12 md:pt-8 md:pb-12"
+            className={`min-w-0 px-5 pt-6 pb-24 md:px-12 md:pt-8 md:pb-12 ${
+              bare ? "" : "md:border-r md:border-rule"
+            }`}
           >
             {children}
           </main>
 
           {/* 데스크톱 사이드 — 상자를 두르지 않아 본문이 떠오른다 */}
+          {!bare && (
           <aside className="hidden px-8 pt-8 pb-12 md:block">
             <div className="space-y-6">
               <SideBlock label={`${new Date().getFullYear()}.${String(new Date().getMonth() + 1).padStart(2, "0")}`}>
@@ -298,12 +330,14 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
             </div>
           </aside>
+          )}
         </div>
 
         {/*
           모바일에는 사이드바가 없어서 캘린더·주간 목표·퀘스트를 볼 방법이
           아예 없었다. 접어둔 채로 같은 자리에 둔다.
         */}
+        {!bare && (
         <details className="border-t border-rule md:hidden">
           <summary className="label cursor-pointer px-5 py-3">
             이번 달 · 주간 목표 · 진행
@@ -314,6 +348,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <QuestPanel />
           </div>
         </details>
+        )}
       </div>
 
       {/* ── 모바일 하단 탭 ── */}
@@ -321,7 +356,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         aria-label="주 메뉴"
         className="fixed inset-x-0 bottom-0 z-40 flex border-t border-ink bg-sheet pb-[max(env(safe-area-inset-bottom),8px)] md:hidden"
       >
-        {NAV.map(({ href, label, Icon }) => {
+        {nav.map(({ href, label, Icon }) => {
           const on = isActive(href)
           const badge = href === "/review" && due > 0 ? due : null
           return (

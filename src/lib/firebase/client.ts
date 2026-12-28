@@ -1,6 +1,6 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app"
-import { getAuth, type Auth } from "firebase/auth"
-import { getFirestore, type Firestore } from "firebase/firestore"
+import { connectAuthEmulator, getAuth, type Auth } from "firebase/auth"
+import { connectFirestoreEmulator, getFirestore, type Firestore } from "firebase/firestore"
 
 /**
  * 환경변수가 없으면 이 앱 전용 Firebase 프로젝트(diaryecho)로 폴백한다.
@@ -37,6 +37,22 @@ const firebaseConfig = {
   measurementId: set(process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID, "G-X7HQGRF0LM"),
 }
 
+const fresh = getApps().length === 0
+
 export const app: FirebaseApp = getApps()[0] ?? initializeApp(firebaseConfig)
 export const auth: Auth = getAuth(app)
 export const db: Firestore = getFirestore(app)
+
+/*
+ * 에뮬레이터로 돌릴 때만. 환경변수가 없으면 아무 일도 일어나지 않는다.
+ *
+ * 학원 기능은 역할·명부·채점 증거가 다 맞아야 한 바퀴가 도는데, 그걸
+ * 실제 프로젝트에서 시험하면 진짜 학생 계정과 진짜 일기를 건드리게 된다.
+ * 켜는 쪽은 명시적으로:
+ *   NEXT_PUBLIC_FIREBASE_EMULATOR=1 npm run build && npm start
+ * NEXT_PUBLIC_* 는 빌드할 때 박히므로 빌드부터 다시 해야 한다.
+ */
+if (fresh && process.env.NEXT_PUBLIC_FIREBASE_EMULATOR === "1") {
+  connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true })
+  connectFirestoreEmulator(db, "127.0.0.1", 8080)
+}
