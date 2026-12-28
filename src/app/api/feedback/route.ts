@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { callProvider, FeedbackError } from "@/lib/ai/call"
 import type { Mistake, RawFeedback, Feedback } from "@/lib/types"
-import { gradingPath } from "@/lib/org"
+import { assignmentPath, gradingPath } from "@/lib/org"
 import { countWords } from "@/lib/words"
 import { admin, ServerConfigError } from "@/lib/server/admin"
 import { academyConfig, HISTORY_SIZE, MAX_WORDS, MIN_WORDS } from "@/lib/server/academy"
@@ -59,8 +59,27 @@ export async function POST(req: NextRequest) {
   const dateKey = (entrySnap.get("dateKey") as string | undefined) ?? ""
   const words = countWords(text)
 
-  if (words < MIN_WORDS) {
-    return fail(`${MIN_WORDS}단어 이상 써야 첨삭을 받을 수 있어요. (지금 ${words}단어)`, 422)
+  /*
+   * 과제로 쓴 글인가.
+   *
+   * 일기 문서의 assignmentId는 학생이 쓴 값이라 그대로 믿지 않는다. 과제를
+   * 실제로 찾아보고, 그 과제가 이 학생의 반 것인지 본다. 아니면 과제가
+   * 아닌 것으로 친다 — 거절하지는 않는다. 선생님이 과제를 거둔 뒤에
+   * 첨삭을 누른 학생까지 막을 이유는 없다.
+   *
+   * 제출 여부를 여기서 정하는 것이 핵심이다. 마감을 넘겼는지도 서버 시계로
+   * 잰다. 학생의 시계로 재면 시계를 돌려놓으면 그만이다.
+   */
+  const assignment = await assignmentFor(db, caller, entrySnap.get("assignmentId"))
+  const floor = Math.max(MIN_WORDS, assignment?.minWords ?? 0)
+
+  if (words < floor) {
+    return fail(
+      assignment
+        ? `이 과제는 ${floor}단어 이상이에요. (지금 ${words}단어)`
+        : `${MIN_WORDS}단어 이상 써야 첨삭을 받을 수 있어요. (지금 ${words}단어)`,
+      422,
+    )
   }
   if (words > MAX_WORDS) {
     return fail(`너무 길어요. ${MAX_WORDS}단어 아래로 나눠서 써주세요. (지금 ${words}단어)`, 422)
@@ -98,14 +117,58 @@ export async function POST(req: NextRequest) {
     throw e
   }
 
-  await writeResult(db, caller, entryId, dateKey, result.feedback, result.model)
+  const late = assignment ? Date.now() > assignment.dueAt : false
+  await writeResult(
+    db,
+    caller,
+    entryId,
+    dateKey,
+    result.feedback,
+    result.model,
+    assignment,
+    late,
+    words,
+  )
   await recordTokens(db, caller.uid, result.tokens)
 
   return NextResponse.json({
     feedback: result.feedback,
     model: result.model,
     left,
+    submitted: assignment ? { id: assignment.id, title: assignment.title, late } : null,
   })
+}
+
+interface OpenAssignment {
+  id: string
+  title: string
+  dueAt: number
+  minWords: number
+}
+
+/** 일기에 적힌 과제가 진짜 이 학생의 과제인지 확인한다. 아니면 null. */
+async function assignmentFor(
+  db: ReturnType<typeof admin>["db"],
+  caller: Caller,
+  raw: unknown,
+): Promise<OpenAssignment | null> {
+  const id = typeof raw === "string" ? raw.trim() : ""
+  if (!id) return null
+
+  const doc = await db.doc(assignmentPath(id, caller.orgId)).get()
+  if (!doc.exists) return null
+  if (doc.get("classId") !== caller.classId) {
+    // 남의 반 과제를 가리켰다. 조용히 과제 아닌 것으로 친다.
+    console.error(`[feedback] ${caller.uid}가 남의 반 과제 ${id}를 가리켰습니다.`)
+    return null
+  }
+
+  return {
+    id,
+    title: (doc.get("title") as string) ?? "",
+    dueAt: (doc.get("dueAt") as number) ?? 0,
+    minWords: (doc.get("minWords") as number) ?? 0,
+  }
 }
 
 /**
@@ -146,6 +209,9 @@ async function writeResult(
   dateKey: string,
   raw: RawFeedback,
   model: string,
+  assignment: OpenAssignment | null,
+  late: boolean,
+  words: number,
 ): Promise<void> {
   const now = Date.now()
   const batch = db.batch()
@@ -201,8 +267,23 @@ async function writeResult(
     teacherUid: caller.teacherUid,
     dateKey,
     model,
-    words: countWords(raw.correctedText),
+    /*
+     * 학생이 쓴 글의 단어 수다. 고쳐진 글이 아니라.
+     *
+     * 모델이 내놓은 교정본은 원문보다 길 수도 짧을 수도 있다. 그걸 세면
+     * 최소 분량을 재는 숫자(원문)와 기록에 남는 숫자(교정본)가 달라져서,
+     * 30단어 기준을 통과한 글이 콘솔에 5단어로 남는 일이 생긴다.
+     * 재는 것과 적는 것은 같은 숫자여야 한다.
+     */
+    words,
     corrections: raw.corrections.length,
+    /*
+     * 어느 과제의 제출인지도 이 문서에 적는다. 일기 쪽 assignmentId는
+     * 학생이 나중에 다른 과제로 바꿔 칠 수 있지만, 여기는 손이 닿지 않는다.
+     * 현황판은 이쪽만 본다.
+     */
+    assignmentId: assignment?.id ?? null,
+    late,
     gradedAt: now,
   })
 

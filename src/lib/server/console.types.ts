@@ -67,3 +67,36 @@ export interface StudentReport {
   entries: EntryRow[]
 }
 
+
+/** 과제 한 줄. 숫자는 낸 학생 수(한 사람이 두 편 내도 하나). */
+export interface AssignmentRow {
+  id: string
+  classId: string
+  title: string
+  dueAt: number
+  minWords: number
+  submitted: number
+  /** 그중 마감 뒤에 낸 사람 수 */
+  late: number
+  /** 명부에 올라 있는 학생 수 */
+  students: number
+}
+
+/** 현황판 한 줄. */
+export interface BoardRow {
+  uid: string
+  name: string
+  handle: string | null
+  active: boolean
+  submitted: boolean
+  late: boolean
+  words: number
+  corrections: number
+  dateKey: string | null
+}
+
+export interface BoardReport {
+  assignment: AssignmentRow
+  className: string
+  students: BoardRow[]
+}
