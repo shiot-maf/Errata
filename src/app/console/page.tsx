@@ -5,12 +5,21 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useAuth } from "@/components/AuthProvider"
 import { PageHeader } from "@/components/AppShell"
-import { Empty, ErrorNote, Loading, SectionTitle, Segmented, Stat, Tag } from "@/components/ui"
+import { Empty, ErrorNote, Loading, Pill, SectionTitle, Segmented, Stat, Tag } from "@/components/ui"
 import { ChevronRight } from "@/components/icons"
-import { fetchClasses, fetchRoster, fetchStudent } from "@/lib/console/client"
-import type { StudentRow } from "@/lib/server/console.types"
+import {
+  createAssignment,
+  fetchAssignments,
+  fetchBoard,
+  fetchClasses,
+  fetchRoster,
+  fetchStudent,
+  removeAssignment,
+} from "@/lib/console/client"
+import type { AssignmentRow, BoardRow, StudentRow } from "@/lib/server/console.types"
 import { categoryColor, getCategory } from "@/lib/taxonomy"
-import { formatKo, fromDateKey } from "@/lib/dates"
+import { formatKo, formatKoFull, fromDateKey, toDateKey } from "@/lib/dates"
+import { dueLabel, useNow } from "@/lib/academy/assignments"
 import { isTeacher } from "@/lib/org"
 
 /**
@@ -32,9 +41,9 @@ import { isTeacher } from "@/lib/org"
  * 그리고 선생님이 명부를 훑으며 묻는 것은 "언제 냈나"보다 "며칠째
  * 안 냈나"다 — 날짜는 그 아래 작게 둔다.
  */
-function sinceLabel(dateKey: string | null): { value: string; sub?: string } {
+function sinceLabel(dateKey: string | null, now: number): { value: string; sub?: string } {
   if (!dateKey) return { value: "—", sub: "아직 없음" }
-  const days = Math.round((Date.now() - fromDateKey(dateKey).getTime()) / 86_400_000)
+  const days = Math.round((now - fromDateKey(dateKey).getTime()) / 86_400_000)
   const value = days <= 0 ? "오늘" : days === 1 ? "어제" : `${days}일 전`
   return { value, sub: formatKo(dateKey) }
 }
@@ -59,10 +68,16 @@ function Console() {
   const params = useSearchParams()
   const classId = params.get("class")
   const uid = params.get("student")
+  const assignmentId = params.get("assignment")
   const days = Number(params.get("days")) || 30
 
   const go = useCallback(
-    (next: { class?: string | null; student?: string | null; days?: number }) => {
+    (next: {
+      class?: string | null
+      student?: string | null
+      assignment?: string | null
+      days?: number
+    }) => {
       const q = new URLSearchParams(params.toString())
       for (const [k, v] of Object.entries(next)) {
         if (v === null || v === undefined) q.delete(k)
@@ -103,6 +118,11 @@ function Console() {
     )
   }
 
+  if (assignmentId && classId) {
+    return (
+      <BoardView id={assignmentId} onBack={() => go({ assignment: null })} />
+    )
+  }
   if (uid && classId) {
     return <StudentView uid={uid} days={days} onBack={() => go({ student: null })} onDays={(d) => go({ days: d })} />
   }
@@ -111,9 +131,10 @@ function Console() {
       <RosterView
         classId={classId}
         days={days}
-        onBack={() => go({ class: null, student: null })}
+        onBack={() => go({ class: null, student: null, assignment: null })}
         onDays={(d) => go({ days: d })}
         onPick={(s) => go({ student: s })}
+        onBoard={(a) => go({ assignment: a })}
       />
     )
   }
@@ -205,12 +226,14 @@ function RosterView({
   onBack,
   onDays,
   onPick,
+  onBoard,
 }: {
   classId: string
   days: number
   onBack: () => void
   onDays: (d: number) => void
   onPick: (uid: string) => void
+  onBoard: (id: string) => void
 }) {
   const { data, error } = useAsync(() => fetchRoster(classId, days), [classId, days])
 
@@ -239,8 +262,11 @@ function RosterView({
       {error && <ErrorNote>{error}</ErrorNote>}
       {!data && !error && <Loading label="명부" />}
 
+      {data && <Assignments classId={classId} onOpen={onBoard} />}
+
       {data && total && (
         <>
+          <SectionTitle no="B">전체 활동</SectionTitle>
           <div className="mb-8 grid grid-cols-2 gap-6 border-b border-rule-2 pb-8 md:grid-cols-4">
             <Stat label="제출" value={total.submissions} />
             <Stat label="단어" value={total.words.toLocaleString()} />
@@ -336,6 +362,7 @@ function StudentView({
   onDays: (d: number) => void
 }) {
   const { data, error } = useAsync(() => fetchStudent(uid, days), [uid, days])
+  const now = useNow()
 
   return (
     <>
@@ -362,7 +389,7 @@ function StudentView({
             <Stat label="제출" value={data.submissions} />
             <Stat label="단어" value={data.words.toLocaleString()} />
             <Stat label="지적" value={data.corrections} />
-            <Stat label="마지막 제출" {...sinceLabel(data.lastDateKey)} />
+            <Stat label="마지막 제출" {...sinceLabel(data.lastDateKey, now)} />
           </div>
 
           {data.categories.length > 0 && (
@@ -436,5 +463,344 @@ function StudentView({
         </>
       )}
     </>
+  )
+}
+
+/* ── 과제 ─────────────────────────────────────────────── */
+
+/** 날짜·시각 입력의 기본값 — 이번 주 금요일 저녁 아홉 시. */
+function defaultDue(): string {
+  const d = new Date()
+  d.setDate(d.getDate() + ((5 - d.getDay() + 7) % 7 || 7))
+  return `${toDateKey(d)}T21:00`
+}
+
+function Assignments({
+  classId,
+  onOpen,
+}: {
+  classId: string
+  onOpen: (id: string) => void
+}) {
+  const [reload, setReload] = useState(0)
+  const { data, error } = useAsync(() => fetchAssignments(classId), [classId, reload])
+  const [open, setOpen] = useState(false)
+
+  return (
+    <section className="mb-8">
+      <SectionTitle
+        no="A"
+        action={
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            className="underline-offset-2 hover:text-ink hover:underline"
+          >
+            {open ? "닫기" : "과제 내기"}
+          </button>
+        }
+      >
+        과제
+      </SectionTitle>
+
+      {open && (
+        <NewAssignmentForm
+          classId={classId}
+          onDone={() => {
+            setOpen(false)
+            setReload((n) => n + 1)
+          }}
+        />
+      )}
+
+      {error && <ErrorNote>{error}</ErrorNote>}
+      {!data && !error && <Loading label="과제" />}
+
+      {data?.assignments.length === 0 && !open && (
+        <p className="border-y border-rule-2 px-4 py-8 text-center text-sm text-ink-3">
+          아직 낸 과제가 없어요. 과제가 있어야 &ldquo;누가 냈나&rdquo;를 볼 수 있습니다.
+        </p>
+      )}
+
+      {data && data.assignments.length > 0 && (
+        <ul className="border-t border-rule">
+          {data.assignments.map((a) => (
+            <AssignmentLine
+              key={a.id}
+              a={a}
+              onOpen={() => onOpen(a.id)}
+              onRemoved={() => setReload((n) => n + 1)}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function AssignmentLine({
+  a,
+  onOpen,
+  onRemoved,
+}: {
+  a: AssignmentRow
+  onOpen: () => void
+  onRemoved: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const now = useNow()
+  const done = a.students > 0 && a.submitted >= a.students
+
+  return (
+    <li className="border-b border-rule-2 py-3.5">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
+        <button
+          type="button"
+          onClick={onOpen}
+          className="text-left text-[15px] font-semibold underline-offset-4 hover:underline"
+        >
+          {a.title}
+        </button>
+        <span className={`label-sm ${a.dueAt < now ? "text-ink-3" : "text-pen"}`}>
+          {dueLabel(a.dueAt, now)}
+        </span>
+        <span className="label-sm">{formatKoFull(toDateKey(new Date(a.dueAt)))} 마감</span>
+
+        <span className="ml-auto flex items-center gap-3">
+          <span className={`tabnum text-sm ${done ? "text-good" : ""}`}>
+            {a.submitted}/{a.students}
+          </span>
+          {a.late > 0 && <Tag quiet>지각 {a.late}</Tag>}
+          {asking ? (
+            <span className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true)
+                  try {
+                    await removeAssignment(a.id)
+                    onRemoved()
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+                className="label-sm text-pen underline-offset-2 hover:underline"
+              >
+                정말 거둘까요
+              </button>
+              <button
+                type="button"
+                onClick={() => setAsking(false)}
+                className="label-sm hover:text-ink"
+              >
+                아니요
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAsking(true)}
+              className="label-sm hover:text-ink"
+            >
+              거두기
+            </button>
+          )}
+        </span>
+      </div>
+      <p className="label-sm mt-1">{a.minWords}단어 이상</p>
+    </li>
+  )
+}
+
+function NewAssignmentForm({
+  classId,
+  onDone,
+}: {
+  classId: string
+  onDone: () => void
+}) {
+  const [title, setTitle] = useState("")
+  const [due, setDue] = useState(defaultDue)
+  const [minWords, setMinWords] = useState(60)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async () => {
+    setError(null)
+    setBusy(true)
+    try {
+      await createAssignment({
+        classId,
+        title: title.trim(),
+        // datetime-local은 시간대가 없는 문자열이라 브라우저의 지역 시각으로
+        // 읽힌다. 선생님과 학생이 같은 시간대에 있다는 전제다.
+        dueAt: new Date(due).getTime(),
+        minWords,
+      })
+      onDone()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        void submit()
+      }}
+      className="mb-6 border border-rule p-4"
+    >
+      {error && <ErrorNote>{error}</ErrorNote>}
+
+      <label className="label-sm block" htmlFor="a-title">
+        제목
+      </label>
+      <input
+        id="a-title"
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        maxLength={80}
+        placeholder="주말에 한 일"
+        className="mt-1.5 w-full border border-field bg-transparent px-3 py-2.5 text-sm"
+      />
+
+      <div className="mt-4 flex flex-wrap gap-4">
+        <span className="min-w-52 flex-1">
+          <label className="label-sm block" htmlFor="a-due">
+            마감
+          </label>
+          <input
+            id="a-due"
+            type="datetime-local"
+            value={due}
+            onChange={(e) => setDue(e.target.value)}
+            className="mt-1.5 w-full border border-field bg-transparent px-3 py-2.5 text-sm"
+          />
+        </span>
+        <span className="w-32">
+          <label className="label-sm block" htmlFor="a-words">
+            최소 단어
+          </label>
+          <input
+            id="a-words"
+            type="number"
+            min={20}
+            max={1200}
+            value={minWords}
+            onChange={(e) => setMinWords(Number(e.target.value))}
+            className="tabnum mt-1.5 w-full border border-field bg-transparent px-3 py-2.5 text-sm"
+          />
+        </span>
+      </div>
+
+      <p className="mt-3 text-xs leading-relaxed text-ink-3">
+        마감이 지나도 낼 수는 있습니다. 늦게 낸 것은 현황판에 지각으로 표시돼요.
+        최소 단어는 서버가 셉니다 — 모자라면 첨삭이 돌지 않습니다.
+      </p>
+
+      <div className="mt-4">
+        <Pill type="submit" busy={busy} disabled={!title.trim()}>
+          과제 내기
+        </Pill>
+      </div>
+    </form>
+  )
+}
+
+/* ── 과제 현황판 ───────────────────────────────────────── */
+
+function BoardView({ id, onBack }: { id: string; onBack: () => void }) {
+  const { data, error } = useAsync(() => fetchBoard(id), [id])
+
+  return (
+    <>
+      <PageHeader
+        no="04"
+        title={data?.assignment.title ?? "과제"}
+        meta={
+          <button type="button" onClick={onBack} className="hover:text-ink">
+            ← 반
+          </button>
+        }
+        description={
+          data
+            ? `${data.className} · ${formatKoFull(toDateKey(new Date(data.assignment.dueAt)))} 마감 · ${data.assignment.minWords}단어 이상`
+            : undefined
+        }
+      />
+
+      {error && <ErrorNote>{error}</ErrorNote>}
+      {!data && !error && <Loading label="현황" />}
+
+      {data && (
+        <>
+          <div className="mb-8 grid grid-cols-3 gap-6 border-b border-rule-2 pb-8">
+            <Stat label="냈어요" value={`${data.assignment.submitted}/${data.assignment.students}`} />
+            <Stat
+              label="아직"
+              value={Math.max(data.assignment.students - data.assignment.submitted, 0)}
+              tone={data.assignment.submitted < data.assignment.students ? "warn" : "default"}
+            />
+            <Stat label="지각" value={data.assignment.late} />
+          </div>
+          <BoardTable students={data.students} />
+        </>
+      )}
+    </>
+  )
+}
+
+function BoardTable({ students }: { students: BoardRow[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-sm">
+        <caption className="sr-only">과제 제출 현황</caption>
+        <thead>
+          <tr className="border-b border-ink">
+            <th scope="col" className="label-sm py-2 pr-3 text-left font-medium">학생</th>
+            <th scope="col" className="label-sm py-2 pr-3 text-left font-medium">제출</th>
+            <th scope="col" className="label-sm py-2 pr-3 text-right font-medium">단어</th>
+            <th scope="col" className="label-sm py-2 pr-3 text-right font-medium">지적</th>
+            <th scope="col" className="label-sm py-2 text-left font-medium">낸 날</th>
+          </tr>
+        </thead>
+        <tbody>
+          {students.map((s) => (
+            <tr key={s.uid} className="border-b border-rule-2">
+              <td className="py-3 pr-3">
+                <span className={`font-medium ${s.active ? "" : "text-ink-3"}`}>{s.name}</span>
+                {!s.active && <Tag quiet>내림</Tag>}
+                {s.handle && (
+                  <span className="ml-1.5 font-mono text-[11px] text-ink-3">@{s.handle}</span>
+                )}
+              </td>
+              <td className="py-3 pr-3">
+                {s.submitted ? (
+                  <span className={s.late ? "text-warn" : "text-good"}>
+                    {s.late ? "지각" : "냈어요"}
+                  </span>
+                ) : (
+                  <span className={s.active ? "text-pen" : "text-ink-3"}>아직</span>
+                )}
+              </td>
+              <td className="tabnum py-3 pr-3 text-right text-ink-2">
+                {s.submitted ? s.words.toLocaleString() : "—"}
+              </td>
+              <td className="tabnum py-3 pr-3 text-right text-ink-2">
+                {s.submitted ? s.corrections : "—"}
+              </td>
+              <td className="py-3 whitespace-nowrap text-ink-3">
+                {s.dateKey ? formatKo(s.dateKey) : "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }

@@ -171,7 +171,7 @@ export { countWords }
  */
 export async function saveEntry(
   uid: string,
-  input: { id?: string; dateKey: string; text: string },
+  input: { id?: string; dateKey: string; text: string; assignmentId?: string | null },
 ): Promise<string> {
   if (isDemo()) return demoStore.saveEntry(input)
   const isNew = !input.id
@@ -187,10 +187,18 @@ export async function saveEntry(
       createdAt: now,
       updatedAt: now,
       feedback: null,
+      // 어느 과제로 쓴 글인가. 숙제가 아니면 null이다. 서버는 이 값을
+      // 그대로 믿지 않고 과제를 찾아본 뒤 채점 증거에 따로 적는다.
+      assignmentId: input.assignmentId ?? null,
     })
     await bumpProfileForNewEntry(uid, input.dateKey, wordCount)
   } else {
-    await updateDoc(ref, { text: input.text, wordCount, updatedAt: now })
+    await updateDoc(ref, {
+      text: input.text,
+      wordCount,
+      updatedAt: now,
+      ...(input.assignmentId === undefined ? {} : { assignmentId: input.assignmentId }),
+    })
   }
   return ref.id
 }

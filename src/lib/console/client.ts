@@ -2,7 +2,13 @@
 
 import { auth } from "../firebase/client"
 import { appUrl } from "../basePath"
-import type { ClassSummary, StudentReport, StudentRow } from "../server/console.types"
+import type {
+  AssignmentRow,
+  BoardReport,
+  ClassSummary,
+  StudentReport,
+  StudentRow,
+} from "../server/console.types"
 
 /**
  * 콘솔이 서버에 묻는 말.
@@ -21,7 +27,11 @@ export class ConsoleError extends Error {
   }
 }
 
-async function ask<T>(path: string, params: Record<string, string | number>): Promise<T> {
+async function ask<T>(
+  path: string,
+  params: Record<string, string | number>,
+  init?: { method: string; body?: unknown },
+): Promise<T> {
   const user = auth.currentUser
   if (!user) throw new ConsoleError("로그인이 풀렸어요. 다시 들어와주세요.", 401)
 
@@ -37,7 +47,14 @@ async function ask<T>(path: string, params: Record<string, string | number>): Pr
 
   let res: Response
   try {
-    res = await fetch(url, { headers: { authorization: `Bearer ${token}` } })
+    res = await fetch(url, {
+      method: init?.method ?? "GET",
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(init?.body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    })
   } catch {
     throw new ConsoleError("서버에 연결하지 못했어요. 잠시 후 다시 시도해주세요.", 0)
   }
@@ -58,3 +75,18 @@ export const fetchRoster = (classId: string, days: number) =>
 
 export const fetchStudent = (uid: string, days: number) =>
   ask<StudentReport>("/api/console/student", { uid, days })
+
+export const fetchAssignments = (classId: string) =>
+  ask<{ assignments: AssignmentRow[] }>("/api/console/assignments", { classId })
+
+export const fetchBoard = (id: string) => ask<BoardReport>("/api/console/assignment", { id })
+
+export const createAssignment = (body: {
+  classId: string
+  title: string
+  dueAt: number
+  minWords: number
+}) => ask<AssignmentRow>("/api/assignments", {}, { method: "POST", body })
+
+export const removeAssignment = (id: string) =>
+  ask<{ ok: true }>("/api/assignments", { id }, { method: "DELETE" })

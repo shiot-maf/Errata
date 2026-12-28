@@ -14,6 +14,7 @@ import { WritingSurvey } from "@/components/WritingSurvey"
 import { BLANK, insertTemplate, type SentenceTemplate } from "@/lib/templates"
 import { needsApiKey, requestFeedback, FeedbackError } from "@/lib/ai/client"
 import { requestAcademyFeedback } from "@/lib/ai/academy"
+import { dueLabel, loadAssignments, useNow, type AssignmentView } from "@/lib/academy/assignments"
 import { inOrg } from "@/lib/org"
 import {
   award,
@@ -91,6 +92,9 @@ export default function WritePage() {
 
   /** 학원 계정인가. 첨삭을 누가 부르는지도, 화면에 뭘 알려야 하는지도 갈린다. */
   const academy = inOrg(profile)
+
+  const [assignments, setAssignments] = useState<AssignmentView | null>(null)
+  const now = useNow()
   const [error, setError] = useState<string | null>(null)
   // 갈 곳이 정해진 오류인지 — 그때만 길을 같이 보여준다
   const [errorKind, setErrorKind] = useState<FeedbackError["kind"] | null>(null)
@@ -109,6 +113,24 @@ export default function WritePage() {
   }, [text, entry])
 
   useEffect(() => () => abortRef.current?.abort(), [])
+
+  /*
+   * 진행 중인 과제. 학원 계정에만 있다.
+   *
+   * 못 읽어도 쓰는 일은 막지 않는다 — 과제를 못 불러왔다고 일기를 못 쓰면
+   * 그게 더 큰 고장이다. 그 경우 과제 없이 쓴 글이 되고, 선생님이
+   * 현황판에서 알아차린다.
+   */
+  useEffect(() => {
+    if (!academy || !user) return
+    let alive = true
+    loadAssignments(user.uid)
+      .then((a) => alive && setAssignments(a))
+      .catch(() => alive && setAssignments(null))
+    return () => {
+      alive = false
+    }
+  }, [academy, user])
 
   // 스크롤바 대신 입력창 자체가 자라게 한다 — 글이 길어져도 시야가 끊기지 않는다.
   useEffect(() => {
@@ -167,7 +189,12 @@ export default function WritePage() {
       const history = academy
         ? [] // 학원 쪽은 이력도 서버가 직접 읽는다 (보내온 목록은 받지 않는다)
         : await listMistakes(user.uid, 60)
-      const id = await saveEntry(user.uid, { id: entryId ?? undefined, dateKey, text })
+      const id = await saveEntry(user.uid, {
+        id: entryId ?? undefined,
+        dateKey,
+        text,
+        assignmentId: assignments?.next?.id ?? null,
+      })
       if (!entryId) setEntryId(id)
 
       /*
@@ -228,7 +255,12 @@ export default function WritePage() {
 
   const saveOnly = async () => {
     if (!text.trim()) return
-    const id = await saveEntry(user.uid, { id: entryId ?? undefined, dateKey, text })
+    const id = await saveEntry(user.uid, {
+      id: entryId ?? undefined,
+      dateKey,
+      text,
+      assignmentId: assignments?.next?.id ?? null,
+    })
     clearDraft()
 
     await award(user.uid, {
@@ -305,6 +337,48 @@ export default function WritePage() {
           />
         }
       />
+
+      {/*
+        오늘의 과제.
+
+        숙제로 쓰는 것인지 그냥 쓰는 것인지를 쓰기 전에 알려야 한다. 그리고
+        "첨삭을 받아야 제출"이라는 말을 여기서 한 번 해둔다 — 글만 저장하고
+        낸 줄 아는 일이 가장 흔한 사고다. 제출의 정의가 서버의 채점 증거라서
+        그렇다.
+      */}
+      {academy && assignments?.next && (
+        <section
+          aria-labelledby="today-assignment"
+          className="mb-5 border border-ink px-4 py-3.5"
+        >
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <span className="label-sm text-pen">오늘의 과제</span>
+            <span
+              className={`label-sm ${
+                assignments.next.dueAt - now < 86_400_000 ? "text-pen" : ""
+              }`}
+            >
+              {dueLabel(assignments.next.dueAt, now)}
+            </span>
+            <span className="label-sm ml-auto">{assignments.next.minWords}단어 이상</span>
+          </div>
+          <h2 id="today-assignment" className="mt-1.5 text-[15px] font-semibold">
+            {assignments.next.title}
+          </h2>
+          <p className="mt-1.5 text-xs leading-relaxed text-ink-3">
+            지금 쓰는 글이 이 과제로 들어갑니다. <b className="font-medium text-ink-2">첨삭까지
+            받아야 제출로 처리돼요</b> — 저장만 하면 아직 낸 것이 아닙니다.
+            {assignments.more > 0 && ` 아직 안 낸 과제가 ${assignments.more}개 더 있어요.`}
+          </p>
+        </section>
+      )}
+
+      {academy && assignments?.done && (
+        <p className="mb-5 border-l-2 border-good px-3.5 py-2.5 text-sm text-ink-2">
+          <b className="font-medium text-ink">낼 과제를 다 냈어요.</b> 오늘 쓰는 글은 과제가
+          아니라 그냥 일기로 남습니다.
+        </p>
+      )}
 
       {/*
         선생님이 읽는다는 사실을 쓰기 전에 알린다.
