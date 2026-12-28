@@ -17,12 +17,16 @@ import { CallerError, requireCaller, type Caller } from "./caller"
  */
 export async function serve<T>(
   req: NextRequest,
-  run: (db: FirebaseFirestore.Firestore, caller: Caller) => Promise<T>,
+  run: (
+    db: FirebaseFirestore.Firestore,
+    caller: Caller,
+    auth: ReturnType<typeof admin>["auth"],
+  ) => Promise<T>,
 ): Promise<NextResponse> {
   try {
-    const { db } = admin()
+    const { db, auth } = admin()
     const caller = await requireCaller(req)
-    return NextResponse.json(await run(db, caller))
+    return NextResponse.json(await run(db, caller, auth))
   } catch (e) {
     if (e instanceof CallerError) {
       return NextResponse.json({ error: e.message }, { status: e.status })

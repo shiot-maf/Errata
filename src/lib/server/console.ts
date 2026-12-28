@@ -93,7 +93,11 @@ export async function listClasses(db: Db, caller: Caller): Promise<ClassSummary[
     .sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name, "ko"))
 }
 
-async function requireOwnClass(db: Db, caller: Caller, classId: string): Promise<ClassRoom> {
+/**
+ * 자기 반인지 본다. 남의 반이라는 사실 자체도 알려주지 않는다 — 403으로
+ * 답하면 "그 반이 있긴 있다"를 알려주는 셈이다.
+ */
+export async function requireOwnClass(db: Db, caller: Caller, classId: string): Promise<ClassRoom> {
   const doc = await db.doc(`orgs/${caller.orgId}/classes/${classId}`).get()
   if (!doc.exists) throw new CallerError("그런 반이 없어요.", 404)
   if (doc.get("teacherUid") !== caller.uid) {

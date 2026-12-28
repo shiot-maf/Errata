@@ -1,6 +1,6 @@
 "use client"
 
-import { Suspense, useCallback, useEffect, useState } from "react"
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useAuth } from "@/components/AuthProvider"
@@ -9,6 +9,9 @@ import { Empty, ErrorNote, Loading, Pill, SectionTitle, Segmented, Stat, Tag } f
 import { ChevronRight } from "@/components/icons"
 import {
   createAssignment,
+  issueStudents,
+  resetStudent,
+  updateStudent,
   fetchAssignments,
   fetchBoard,
   fetchClasses,
@@ -16,7 +19,12 @@ import {
   fetchStudent,
   removeAssignment,
 } from "@/lib/console/client"
-import type { AssignmentRow, BoardRow, StudentRow } from "@/lib/server/console.types"
+import type {
+  AssignmentRow,
+  BoardRow,
+  IssueResult,
+  StudentRow,
+} from "@/lib/server/console.types"
 import { categoryColor, getCategory } from "@/lib/taxonomy"
 import { formatKo, formatKoFull, fromDateKey, toDateKey } from "@/lib/dates"
 import { dueLabel, useNow } from "@/lib/academy/assignments"
@@ -235,7 +243,12 @@ function RosterView({
   onPick: (uid: string) => void
   onBoard: (id: string) => void
 }) {
-  const { data, error } = useAsync(() => fetchRoster(classId, days), [classId, days])
+  const [reload, setReload] = useState(0)
+  const { data, error } = useAsync(
+    () => fetchRoster(classId, days),
+    [classId, days, reload],
+  )
+  const [issuing, setIssuing] = useState(false)
 
   const total = data?.students.reduce(
     (acc, s) => ({
@@ -262,9 +275,17 @@ function RosterView({
       {error && <ErrorNote>{error}</ErrorNote>}
       {!data && !error && <Loading label="명부" />}
 
-      {data && <Assignments classId={classId} onOpen={onBoard} />}
+      {/*
+        과제와 발급은 명부 데이터를 기다리지 않는다.
 
-      {data && total && (
+        처음에는 이 둘을 {data && …} 안에 뒀는데, 발급이 끝나고 명부를 다시
+        읽는 동안 data가 잠깐 비면서 폼이 통째로 언마운트됐다. 임시
+        비밀번호 표가 선생님이 옮겨 적기도 전에 사라진다 — 다시 볼 길이
+        없는 화면이라 이건 고장이다. 둘 다 자기 데이터를 스스로 읽는다.
+      */}
+      {!error && <Assignments classId={classId} onOpen={onBoard} />}
+
+      {total && (
         <>
           <SectionTitle no="B">전체 활동</SectionTitle>
           <div className="mb-8 grid grid-cols-2 gap-6 border-b border-rule-2 pb-8 md:grid-cols-4">
@@ -277,15 +298,44 @@ function RosterView({
               tone={total.silent > 0 ? "warn" : "default"}
             />
           </div>
+        </>
+      )}
 
-          {data.students.length === 0 ? (
-            <Empty title="이 반에 학생이 없어요">
-              학생은 발급 스크립트로 넣습니다 —{" "}
-              <code className="font-mono text-xs">npm run issue-student</code>
-            </Empty>
-          ) : (
-            <RosterTable students={data.students} onPick={onPick} />
+      {!error && (
+        <>
+          <SectionTitle
+            no="C"
+            action={
+              <button
+                type="button"
+                onClick={() => setIssuing((v) => !v)}
+                className="underline-offset-2 hover:text-ink hover:underline"
+              >
+                {issuing ? "닫기" : "학생 발급"}
+              </button>
+            }
+          >
+            명부
+          </SectionTitle>
+
+          {issuing && (
+            <IssueForm
+              classId={classId}
+              onIssued={() => setReload((n) => n + 1)}
+              onClose={() => setIssuing(false)}
+            />
           )}
+
+          {data &&
+            (data.students.length === 0 ? (
+              <Empty title="이 반에 학생이 없어요">
+                위의 <b className="font-medium text-ink-2">학생 발급</b>으로 넣습니다. 한 반을
+                처음 채울 때는 명령줄이 빠릅니다 —{" "}
+                <code className="font-mono text-xs">npm run issue-student -- --csv</code>
+              </Empty>
+            ) : (
+              <RosterTable students={data.students} onPick={onPick} />
+            ))}
         </>
       )}
     </>
@@ -361,7 +411,8 @@ function StudentView({
   onBack: () => void
   onDays: (d: number) => void
 }) {
-  const { data, error } = useAsync(() => fetchStudent(uid, days), [uid, days])
+  const [reload, setReload] = useState(0)
+  const { data, error } = useAsync(() => fetchStudent(uid, days), [uid, days, reload])
   const now = useNow()
 
   return (
@@ -423,7 +474,7 @@ function StudentView({
             </section>
           )}
 
-          <section>
+          <section className="mb-8">
             <SectionTitle no="B" action={`${data.entries.length}편`}>
               쓴 글
             </SectionTitle>
@@ -460,6 +511,13 @@ function StudentView({
               </ul>
             )}
           </section>
+
+          <AccountBlock
+            uid={data.uid}
+            name={data.name}
+            active={data.active}
+            onChanged={() => setReload((n) => n + 1)}
+          />
         </>
       )}
     </>
@@ -802,5 +860,344 @@ function BoardTable({ students }: { students: BoardRow[] }) {
         </tbody>
       </table>
     </div>
+  )
+}
+
+/* ── 학생 발급 ─────────────────────────────────────────── */
+
+/** "김철수, chulsoo" 한 줄에 한 명. 발급 스크립트의 CSV와 같은 모양이다. */
+function parseRoster(text: string): { rows: NewRow[]; bad: number } {
+  let bad = 0
+  const rows: NewRow[] = []
+
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith("#")) continue
+    const [name, handle] = trimmed.split(/[,\t]/).map((cell) => (cell ?? "").trim())
+    if (!name || !handle) {
+      bad++
+      continue
+    }
+    rows.push({ name, handle: handle.replace(/^@+/, "") })
+  }
+  return { rows, bad }
+}
+
+interface NewRow {
+  name: string
+  handle: string
+}
+
+function IssueForm({
+  classId,
+  onIssued,
+  onClose,
+}: {
+  classId: string
+  onIssued: () => void
+  onClose: () => void
+}) {
+  const [text, setText] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [result, setResult] = useState<IssueResult | null>(null)
+
+  const { rows, bad } = useMemo(() => parseRoster(text), [text])
+
+  const submit = async () => {
+    setError(null)
+    setBusy(true)
+    try {
+      const got = await issueStudents({ classId, students: rows })
+      setResult(got)
+      if (got.issued.length) {
+        setText("")
+        onIssued()
+      }
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /*
+   * 발급이 끝나면 입력칸 대신 비밀번호 표를 보여준다. 이 표는 이 화면을
+   * 떠나는 순간 사라진다 — 비밀번호는 어디에도 저장되지 않는다. 그래서
+   * 닫기 전에 옮겨 적으라는 말을 크게 둔다.
+   */
+  if (result) {
+    return (
+      <div className="mb-6 border border-ink p-4">
+        {result.issued.length > 0 && (
+          <>
+            <p className="label-sm text-pen">
+              지금 한 번만 보입니다 — 옮겨 적은 뒤에 닫아주세요
+            </p>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full border-collapse text-sm">
+                <caption className="sr-only">발급된 학생과 임시 비밀번호</caption>
+                <thead>
+                  <tr className="border-b border-rule">
+                    <th scope="col" className="label-sm py-2 pr-3 text-left font-medium">이름</th>
+                    <th scope="col" className="label-sm py-2 pr-3 text-left font-medium">아이디</th>
+                    <th scope="col" className="label-sm py-2 text-left font-medium">임시 비밀번호</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.issued.map((row) => (
+                    <tr key={row.uid} className="border-b border-rule-2">
+                      <td className="py-2.5 pr-3 font-medium">{row.name}</td>
+                      <td className="py-2.5 pr-3 font-mono text-[13px] text-ink-2">
+                        @{row.handle}
+                      </td>
+                      <td className="py-2.5 font-mono text-[13px] select-all">{row.password}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-xs leading-relaxed text-ink-3">
+              학생은 <b className="font-medium text-ink-2">아이디(@ 없이)</b>와 이 비밀번호로
+              로그인합니다. 잊어버리면 학생 화면에서 다시 낼 수 있어요.
+            </p>
+          </>
+        )}
+
+        {result.failed.length > 0 && (
+          <div className={result.issued.length ? "mt-4 border-t border-rule-2 pt-3" : ""}>
+            <p className="label-sm text-pen">만들지 못한 {result.failed.length}명</p>
+            <ul className="mt-1.5 space-y-1 text-sm text-ink-2">
+              {result.failed.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <div className="mt-4 flex gap-4">
+          <Pill onClick={onClose}>닫기</Pill>
+          <button
+            type="button"
+            onClick={() => setResult(null)}
+            className="label-sm hover:text-ink"
+          >
+            더 발급하기
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        void submit()
+      }}
+      className="mb-6 border border-rule p-4"
+    >
+      {error && <ErrorNote>{error}</ErrorNote>}
+
+      <label className="label-sm block" htmlFor="roster">
+        한 줄에 한 명 — 이름, 아이디
+      </label>
+      <textarea
+        id="roster"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={5}
+        spellCheck={false}
+        placeholder={"김철수, chulsoo\n박영희, younghee"}
+        className="mt-1.5 w-full border border-field bg-transparent px-3 py-2.5 font-mono text-[13px] leading-relaxed"
+      />
+
+      <p className="mt-2 text-xs leading-relaxed text-ink-3">
+        아이디는 로그인에 쓰는 이름입니다. 영문 소문자·숫자·밑줄 3–20자, 한 번 정하면
+        바꾸지 않습니다 — 로그인 주소가 여기서 나오기 때문이에요. 이메일은 받지 않습니다.
+      </p>
+
+      <div className="mt-4 flex items-center gap-4">
+        <Pill type="submit" busy={busy} disabled={rows.length === 0}>
+          {rows.length > 0 ? `${rows.length}명 발급` : "발급"}
+        </Pill>
+        {bad > 0 && (
+          <span className="label-sm text-pen">쉼표가 없는 줄 {bad}개는 건너뜁니다</span>
+        )}
+      </div>
+    </form>
+  )
+}
+
+/* ── 학생 한 명의 계정 ──────────────────────────────────── */
+
+function AccountBlock({
+  uid,
+  name,
+  active,
+  onChanged,
+}: {
+  uid: string
+  name: string
+  active: boolean
+  onChanged: () => void
+}) {
+  const [busy, setBusy] = useState<"reset" | "active" | "name" | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [fresh, setFresh] = useState<{ handle: string; password: string } | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(name)
+  const [asking, setAsking] = useState(false)
+
+  const run = async (what: "reset" | "active" | "name", job: () => Promise<void>) => {
+    setError(null)
+    setBusy(what)
+    try {
+      await job()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <section className="mb-8">
+      <SectionTitle no="C">계정</SectionTitle>
+      {error && <ErrorNote>{error}</ErrorNote>}
+
+      {fresh && (
+        <div className="mb-4 border border-ink p-4">
+          <p className="label-sm text-pen">지금 한 번만 보입니다</p>
+          <p className="mt-2 font-mono text-sm">
+            @{fresh.handle} · <span className="select-all">{fresh.password}</span>
+          </p>
+          <p className="mt-2 text-xs text-ink-3">
+            옛 비밀번호는 더 쓸 수 없어요. 이 화면을 떠나면 다시 볼 수 없습니다.
+          </p>
+        </div>
+      )}
+
+      <dl className="border-t border-rule-2 text-sm">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-rule-2 py-3.5">
+          <dt className="label-sm w-24">이름</dt>
+          <dd className="flex flex-1 flex-wrap items-center gap-3">
+            {editing ? (
+              <>
+                <input
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  maxLength={40}
+                  aria-label="학생 이름"
+                  className="min-w-40 flex-1 border border-field bg-transparent px-2.5 py-1.5 text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={busy !== null || !draft.trim()}
+                  onClick={() =>
+                    run("name", async () => {
+                      await updateStudent({ uid, name: draft.trim() })
+                      setEditing(false)
+                      onChanged()
+                    })
+                  }
+                  className="label-sm text-pen underline-offset-2 hover:underline"
+                >
+                  저장
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditing(false)
+                    setDraft(name)
+                  }}
+                  className="label-sm hover:text-ink"
+                >
+                  취소
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="flex-1 font-medium">{name}</span>
+                <button
+                  type="button"
+                  onClick={() => setEditing(true)}
+                  className="label-sm hover:text-ink"
+                >
+                  고치기
+                </button>
+              </>
+            )}
+          </dd>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-rule-2 py-3.5">
+          <dt className="label-sm w-24">비밀번호</dt>
+          <dd className="flex flex-1 flex-wrap items-center gap-3">
+            <span className="flex-1 text-ink-3">잊어버렸으면 새로 냅니다</span>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() =>
+                run("reset", async () => {
+                  const got = await resetStudent(uid)
+                  setFresh({ handle: got.handle, password: got.password })
+                })
+              }
+              className="label-sm hover:text-ink disabled:opacity-40"
+            >
+              {busy === "reset" ? "내는 중" : "다시 내기"}
+            </button>
+          </dd>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3.5">
+          <dt className="label-sm w-24">명부</dt>
+          <dd className="flex flex-1 flex-wrap items-center gap-3">
+            <span className="flex-1 text-ink-3">
+              {active ? "다니는 중" : "내려둔 상태 — 첨삭을 받을 수 없어요"}
+            </span>
+            {asking ? (
+              <>
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() =>
+                    run("active", async () => {
+                      await updateStudent({ uid, active: !active })
+                      setAsking(false)
+                      onChanged()
+                    })
+                  }
+                  className="label-sm text-pen underline-offset-2 hover:underline"
+                >
+                  {active ? "정말 내릴까요" : "다시 올릴까요"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAsking(false)}
+                  className="label-sm hover:text-ink"
+                >
+                  아니요
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAsking(true)}
+                className="label-sm hover:text-ink"
+              >
+                {active ? "내리기" : "올리기"}
+              </button>
+            )}
+          </dd>
+        </div>
+      </dl>
+
+      <p className="mt-3 text-xs leading-relaxed text-ink-3">
+        내려도 계정과 쓴 글은 지우지 않습니다. 학원을 그만둔 것과 쓴 글이 없던 일이 되는
+        것은 다르니까요. 다시 올리면 그대로 돌아옵니다.
+      </p>
+    </section>
   )
 }

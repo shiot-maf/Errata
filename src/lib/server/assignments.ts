@@ -1,7 +1,7 @@
 import "server-only"
 
 import { CallerError, type Caller } from "./caller"
-import { requireTeacher } from "./console"
+import { requireOwnClass, requireTeacher } from "./console"
 import { MAX_WORDS, MIN_WORDS } from "./academy"
 import type { AssignmentRow, BoardRow, BoardReport } from "./console.types"
 
@@ -57,12 +57,6 @@ export function readNewAssignment(body: unknown): NewAssignment {
   return { classId, title, dueAt, minWords }
 }
 
-async function requireOwnClass(db: Db, caller: Caller, classId: string): Promise<void> {
-  const room = await db.doc(`orgs/${caller.orgId}/classes/${classId}`).get()
-  if (!room.exists || room.get("teacherUid") !== caller.uid) {
-    throw new CallerError("그런 반이 없어요.", 404)
-  }
-}
 
 export async function createAssignment(
   db: Db,
