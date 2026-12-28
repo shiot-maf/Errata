@@ -24,6 +24,7 @@ import type {
   WritingSurvey,
 } from "../types"
 import { wantsTemplates } from "../templates"
+import { countWords } from "../words"
 import type { Severity } from "../taxonomy"
 import { nextStreak, toDateKey } from "../dates"
 import { nextSchedule, type Grade, type Scheduled } from "../review/schedule"
@@ -160,10 +161,9 @@ function toEntry(snap: QueryDocumentSnapshot): Entry {
   }
 }
 
-export function countWords(text: string): number {
-  const trimmed = text.trim()
-  return trimmed ? trimmed.split(/\s+/).length : 0
-}
+// 세는 일 자체는 words.ts로 갔다 — 서버도 같은 수를 세야 한다.
+// 부르는 화면들이 여기서 가져다 쓰고 있었으므로 그대로 내보낸다.
+export { countWords }
 
 /**
  * 일기를 저장한다. 하루에 여러 편도 쓸 수 있게 entryId는 날짜와 무관한
