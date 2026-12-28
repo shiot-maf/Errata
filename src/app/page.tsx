@@ -88,6 +88,9 @@ export default function WritePage() {
 
   const [analyzing, setAnalyzing] = useState(false)
   const [needsKey, setNeedsKey] = useState(false)
+
+  /** 학원 계정인가. 첨삭을 누가 부르는지도, 화면에 뭘 알려야 하는지도 갈린다. */
+  const academy = inOrg(profile)
   const [error, setError] = useState<string | null>(null)
   // 갈 곳이 정해진 오류인지 — 그때만 길을 같이 보여준다
   const [errorKind, setErrorKind] = useState<FeedbackError["kind"] | null>(null)
@@ -143,11 +146,7 @@ export default function WritePage() {
 
   const analyze = async () => {
     if (words < 5) return
-    /*
-     * 학원 학생에게는 키를 묻지 않는다. 학원 키는 서버에만 있고, 학생
-     * 화면에 키 입력창이 뜨면 그건 안내가 아니라 혼란이다.
-     */
-    const academy = inOrg(profile)
+    // 학원 학생에게는 키를 묻지 않는다. 학원 키는 서버에만 있다.
     if (!academy && needsApiKey()) {
       setNeedsKey(true)
       return
@@ -306,6 +305,20 @@ export default function WritePage() {
           />
         }
       />
+
+      {/*
+        선생님이 읽는다는 사실을 쓰기 전에 알린다.
+        일기에는 사생활이 그대로 들어간다. 숙제니까 선생님이 읽는 것은
+        정당하지만, 모르는 채로 쓰게 두면 안 된다 — 알고 쓰는 것과
+        나중에 알게 되는 것은 전혀 다른 일이다(설계 노트 구멍 13).
+        한 번 닫으면 끝나는 안내가 아니라 쓸 때마다 보이는 자리에 둔다.
+      */}
+      {academy && (
+        <p className="mb-6 border-l-2 border-pen bg-pen-soft px-3.5 py-2.5 text-sm leading-relaxed text-ink-2">
+          <b className="font-medium text-ink">이 일기는 담당 선생님이 읽습니다.</b>{" "}
+          숙제로 내는 글이에요. 남이 보면 곤란한 이야기는 다른 곳에 적는 편이 좋아요.
+        </p>
+      )}
 
       <div>
         <h2 className="text-xl font-semibold tracking-[-0.02em] md:text-2xl">
