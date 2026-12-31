@@ -163,11 +163,4 @@ export async function findPerson(
  * 심어도 그 사람이 들고 있는 토큰에는 아직 없다. 다음에 토큰을 새로 받아야
  * 반영된다 — 앱은 로그인 직후 getIdToken(true)로 한 번 강제로 받는다.
  */
-export async function mergeClaims(
-  auth: Auth,
-  uid: string,
-  claims: Record<string, unknown>,
-): Promise<void> {
-  const user = await auth.getUser(uid)
-  await auth.setCustomUserClaims(uid, { ...(user.customClaims ?? {}), ...claims })
-}
+export { mergeClaims } from "../src/lib/server/students.ts"

@@ -4,6 +4,8 @@ import { auth } from "../firebase/client"
 import { appUrl } from "../basePath"
 import type {
   AssignmentRow,
+  IssueResult,
+  IssuedRow,
   BoardReport,
   ClassSummary,
   StudentReport,
@@ -90,3 +92,16 @@ export const createAssignment = (body: {
 
 export const removeAssignment = (id: string) =>
   ask<{ ok: true }>("/api/assignments", { id }, { method: "DELETE" })
+
+export const issueStudents = (body: { classId: string; students: Array<{ name: string; handle: string }> }) =>
+  ask<IssueResult>("/api/students", {}, { method: "POST", body })
+
+export const resetStudent = (uid: string) =>
+  ask<Omit<IssuedRow, "uid">>("/api/students/reset", {}, { method: "POST", body: { uid } })
+
+export const updateStudent = (body: {
+  uid: string
+  name?: string
+  active?: boolean
+  classId?: string | null
+}) => ask<{ ok: true }>("/api/students", {}, { method: "PATCH", body })

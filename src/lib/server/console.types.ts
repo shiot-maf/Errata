@@ -100,3 +100,18 @@ export interface BoardReport {
   className: string
   students: BoardRow[]
 }
+
+/** 발급된 한 명. 임시 비밀번호는 이 응답에만 있고 어디에도 저장되지 않는다. */
+export interface IssuedRow {
+  uid: string
+  name: string
+  handle: string
+  email: string
+  password: string
+}
+
+export interface IssueResult {
+  issued: IssuedRow[]
+  /** 만들지 못한 사람과 이유. 나머지는 만들어졌다. */
+  failed: string[]
+}

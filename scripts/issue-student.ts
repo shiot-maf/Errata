@@ -1,21 +1,13 @@
 /**
  * 학생 계정 발급.
  *
- * 계정은 선생님이 대신 만들어준다. 그 "선생님"의 첫 모습이 이 스크립트다.
- * 나중에 A3에서 브라우저로 누르는 화면이 생기면, 여기 있는 절차가 그대로
- * 서버로 옮겨간다 — 버리는 코드가 아니다.
+ * 계정은 선생님이 대신 만들어준다. 보통은 콘솔 화면에서 하고, 이 스크립트는
+ * 두 가지 때문에 남아 있다 — 반을 처음 채울 때 CSV 한 장으로 끝내는 것,
+ * 그리고 콘솔에 아직 아무도 들어갈 수 없을 때(첫 선생님 다음의 첫 학생).
  *
- * 한 명에게 필요한 것은 여섯이다.
- *   1. Firebase 계정 (합성 주소 + 임시 비밀번호)
- *   2. 이름
- *   3. 핸들 선점 — 먼저 잡는 사람이 갖는다
- *   4. 프로필 문서
- *   5. 학원의 자리 — 반과 담당 선생님
- *   6. 토큰에 실릴 역할
- *
- * 게임 필드(레벨·EXP·칭호·퀘스트·주간 목표)는 일부러 쓰지 않는다. 앱이
- * 읽을 때 withGameDefaults가 채운다. 기본값을 두 곳에 적어두면 언젠가
- * 서로 달라진다.
+ * 만드는 절차는 src/lib/server/students.ts 한 곳에 있다. 콘솔 API도 같은
+ * 것을 부른다 — 두 벌이 되면 언젠가 한쪽만 고쳐지고, 그때 반쪽짜리 학생이
+ * 생긴다. 여기 있는 것은 명령줄을 읽고 표를 찍는 일뿐이다.
  *
  * 쓰는 법
  *   npm run issue-student -- --key ./sa.json --name "김철수" --handle chulsoo
@@ -29,19 +21,21 @@
  */
 
 import { readFileSync } from "node:fs"
-import type { Auth } from "firebase-admin/auth"
-import type { Firestore } from "firebase-admin/firestore"
-import { checkHandle, normalizeHandle } from "../src/lib/handle.ts"
-import { ORG_ID, type OrgMember } from "../src/lib/org.ts"
+import { normalizeHandle } from "../src/lib/handle.ts"
+import { ORG_ID } from "../src/lib/org.ts"
 import { STUDENT_EMAIL_DOMAIN } from "../src/lib/studentEmail.ts"
-import { die, findPerson, initAdmin, mergeClaims } from "./admin.ts"
+import {
+  checkStudents,
+  issueStudent,
+  type IssuedStudent,
+  type NewStudent,
+  type Seat,
+} from "../src/lib/server/students.ts"
+import { die, findPerson, initAdmin } from "./admin.ts"
 
 // ── 받아들이는 것들 ────────────────────────────────────────────────
 
-interface Student {
-  name: string
-  handle: string
-}
+type Student = NewStudent
 
 interface Options {
   keyPath: string | null
@@ -112,125 +106,6 @@ function readCsv(path: string): Student[] {
     .filter((s, i) => !(i === 0 && /^(이름|name)$/i.test(s.name)))
 }
 
-// ── 임시 비밀번호 ──────────────────────────────────────────────────
-
-/**
- * 종이에 적어 건네줄 비밀번호다. 읽다가 틀리는 글자를 뺐다 —
- * 0과 O, 1과 l과 I는 손으로 옮겨 적을 때 반드시 사고가 난다.
- */
-const SAFE = "abcdefghjkmnpqrstuvwxyz23456789"
-
-function temporaryPassword(length = 10): string {
-  const bytes = new Uint8Array(length)
-  ;(globalThis.crypto as Crypto).getRandomValues(bytes)
-  return Array.from(bytes, (b) => SAFE[b % SAFE.length]).join("")
-}
-
-// ── 발급 ───────────────────────────────────────────────────────────
-
-interface Seat {
-  orgId: string
-  classId: string | null
-  teacherUid: string
-}
-
-interface Issued {
-  name: string
-  handle: string
-  email: string
-  password: string
-}
-
-async function issue(
-  auth: Auth,
-  db: Firestore,
-  student: Student,
-  domain: string,
-  seat: Seat,
-): Promise<Issued> {
-  const handle = normalizeHandle(student.handle)
-  const name = student.name.trim()
-  const email = `${handle}@${domain}`
-  const password = temporaryPassword()
-  const now = Date.now()
-
-  // 핸들을 먼저 확인한다. 계정을 만들고 나서 이름이 겹친 걸 알면
-  // 되돌릴 것이 생긴다.
-  const handleRef = db.collection("handles").doc(handle)
-  if ((await handleRef.get()).exists) {
-    throw new Error(`핸들 @${handle} 은(는) 이미 누가 쓰고 있어요.`)
-  }
-
-  const user = await auth.createUser({ email, password, displayName: name })
-
-  /*
-   * 여기서부터는 되돌릴 것이 쌓인다. 중간에 실패하면 만든 순서의 반대로
-   * 지운다 — 절반만 남으면 다음 발급 때 이메일이나 핸들이 겹쳐 막히고,
-   * 그 학생은 콘솔에서 반쪽짜리로 보인다.
-   */
-  const undo: Array<() => Promise<unknown>> = [() => auth.deleteUser(user.uid)]
-
-  try {
-    await db.runTransaction(async (tx) => {
-      const snap = await tx.get(handleRef)
-      if (snap.exists) throw new Error(`핸들 @${handle} 을(를) 방금 누가 가져갔어요.`)
-      tx.set(handleRef, { uid: user.uid, createdAt: now })
-    })
-    undo.push(() => handleRef.delete())
-
-    /*
-     * 프로필 문서. ensureProfile이 첫 로그인에서 만들기도 하지만, 그러면
-     * 핸들도 학원도 비어 들어간다. 여기서 먼저 만들어 함께 넣는다.
-     */
-    const profileRef = db.collection("diaryUsers").doc(user.uid)
-    await profileRef.set({
-      uid: user.uid,
-      displayName: name,
-      handle,
-      email,
-      photoURL: null,
-      createdAt: now,
-      streak: 0,
-      longestStreak: 0,
-      lastEntryDate: null,
-      totalEntries: 0,
-      totalWords: 0,
-      orgId: seat.orgId,
-      role: "student",
-    })
-    undo.push(() => profileRef.delete())
-
-    /*
-     * 학원의 자리. teacherUid를 학생 쪽에 둔 덕분에 "이 학생이 내 학생인가"는
-     * 문서 하나 읽기로 끝난다.
-     */
-    const member: OrgMember = {
-      uid: user.uid,
-      role: "student",
-      name,
-      handle,
-      classId: seat.classId,
-      teacherUid: seat.teacherUid,
-      active: true,
-      createdAt: now,
-    }
-    const memberRef = db.doc(`orgs/${seat.orgId}/members/${user.uid}`)
-    await memberRef.set(member)
-    undo.push(() => memberRef.delete())
-
-    /*
-     * 토큰에 실릴 역할. 진짜 권한은 이것이다 — 위의 프로필 필드는 첫
-     * 로그인에서 토큰이 아직 비어 있을 때를 위한 보조 신호일 뿐이다.
-     */
-    await mergeClaims(auth, user.uid, { orgId: seat.orgId, role: "student" })
-  } catch (e) {
-    for (const step of undo.reverse()) await step().catch(() => {})
-    throw e
-  }
-
-  return { name, handle, email, password }
-}
-
 // ── 실행 ───────────────────────────────────────────────────────────
 
 async function main() {
@@ -243,18 +118,7 @@ async function main() {
   }
 
   // 형식부터 전부 본다. 절반 만들고 멈추는 것이 제일 나쁘다.
-  const problems: string[] = []
-  const seen = new Set<string>()
-  for (const s of opts.students) {
-    const handle = normalizeHandle(s.handle)
-    // 핸들이 비어 있으면 "@:"만 찍혀서 어느 줄인지 알 수 없다. 이름으로 부른다.
-    const who = handle ? `@${handle}` : (s.name?.trim() || "(이름도 핸들도 없는 줄)")
-    if (!s.name?.trim()) problems.push(`${who}: 이름이 비었어요.`)
-    const verdict = checkHandle(handle)
-    if (!verdict.ok) problems.push(`${who}: ${verdict.reason}`)
-    if (seen.has(handle)) problems.push(`${who}: 목록 안에서 두 번 나왔어요.`)
-    seen.add(handle)
-  }
+  const problems = checkStudents(opts.students)
   if (problems.length) die(`고칠 것이 있어요.\n  - ${problems.join("\n  - ")}`)
 
   console.log(`\n  ${opts.students.length}명 · 도메인 @${opts.domain}`)
@@ -311,11 +175,11 @@ async function main() {
     die("담당 선생님을 정할 수 없어요. --teacher 로 알려주세요.")
   }
 
-  const issued: Issued[] = []
+  const issued: IssuedStudent[] = []
   const failed: string[] = []
   for (const student of opts.students) {
     try {
-      issued.push(await issue(auth, db, student, opts.domain, seat))
+      issued.push(await issueStudent(auth, db, student, seat, opts.domain))
       process.stdout.write(".")
     } catch (e) {
       failed.push(`${student.name}: ${(e as Error).message}`)
